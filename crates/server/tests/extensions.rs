@@ -141,7 +141,8 @@ async fn erp_order(State(erp): State<Arc<Erp>>, h: HeaderMap, Json(b): Json<Valu
 #[tokio::test(flavor = "multi_thread")]
 async fn extensions_get_what_their_manifest_asks_for() {
     let erp = Arc::new(Erp::default());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind("localhost:0").await.unwrap();
+    // the first address "localhost" resolves to (::1 on some hosts): the extension is pinned to it
     let erp_url = format!("http://localhost:{}", listener.local_addr().unwrap().port());
     let erp_app = Router::new().route("/orders", route_post(erp_order)).with_state(erp.clone());
     tokio::spawn(async move { axum::serve(listener, erp_app).await.unwrap() });
