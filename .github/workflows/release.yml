@@ -69,6 +69,8 @@ jobs:
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
+          # links the package to this repository, so it takes the repository's visibility
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker,name=taskcraft:check' }}
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
