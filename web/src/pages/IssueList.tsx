@@ -421,12 +421,17 @@ function IssueTable({ issues, columns, fields, group, sort, canSort, onSort }: {
                 const base = BASE_COLUMNS.find((b) => b.id === c)
                 const label = base ? base.label() : fields.find((f) => `cf:${f.id}` === c)?.name
                 const sortable = canSort && !!base?.sort
-                const sorted = sort?.field === base?.sort
+                const sorted = !!sort && !!base?.sort && sort.field === base.sort
                 return (
-                  <th key={c} className={sorted ? 'sorted' : ''} onClick={() => sortable && onSort(base!.sort!)} aria-sort={sorted ? (sort!.desc ? 'descending' : 'ascending') : undefined}>
+                  <th
+                    key={c}
+                    className={sorted ? 'sorted' : ''}
+                    onClick={() => sortable && base?.sort && onSort(base.sort)}
+                    aria-sort={sorted ? (sort?.desc ? 'descending' : 'ascending') : undefined}
+                  >
                     <span className="row" style={{ gap: 4 }}>
                       {label}
-                      {sorted && (sort!.desc ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+                      {sorted && (sort?.desc ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
                     </span>
                   </th>
                 )
