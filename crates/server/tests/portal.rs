@@ -330,7 +330,9 @@ async fn requesters_see_their_requests_and_answer() {
     }
     assert_eq!(jane.post(app.url(&format!("/portal/requests/{key}/comments"))).multipart(many).send().await.unwrap().status(), 400);
     let big = Form::new().part("files", Part::bytes(vec![0u8; 17 * 1024 * 1024]).file_name("big.bin"));
-    assert_eq!(jane.post(app.url(&format!("/portal/requests/{key}/comments"))).multipart(big).send().await.unwrap().status(), 413);
+    // the server answers before reading it all and drops the connection: not one to reuse
+    let r = jane.post(app.url(&format!("/portal/requests/{key}/comments"))).header("connection", "close").multipart(big).send().await.unwrap();
+    assert_eq!(r.status(), 413);
     assert_eq!(get(&jane, app.url(&format!("/portal/requests/{key}"))).await["files"].as_array().unwrap().len(), 2, "nothing stored");
     // not without signing in, not someone else's request, not without the CSRF header
     let r = reqwest::Client::new().post(app.url(&format!("/portal/requests/{key}/comments"))).multipart(Form::new().text("text", "x")).send().await.unwrap();
