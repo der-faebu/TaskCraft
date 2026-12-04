@@ -29,7 +29,7 @@ struct Field {
 }
 
 async fn fields(tx: &mut Transaction<'_, Postgres>, project: Uuid) -> ApiResult<Vec<Field>> {
-    Ok(sqlx::query_as("SELECT id, name, kind, options FROM custom_fields WHERE project_id = $1").bind(project).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as("SELECT id, name, kind, options FROM project_fields WHERE project_id = $1").bind(project).fetch_all(&mut **tx).await?)
 }
 
 fn option_label(f: &Field, id: &str) -> Option<String> {

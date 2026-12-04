@@ -807,7 +807,7 @@ impl<'a> Run<'a> {
                 name = format!("{name} (imported)");
             }
             let found: Option<(Uuid, String, Value)> =
-                sqlx::query_as("SELECT id, kind, options FROM custom_fields WHERE project_id = $1 AND lower(name) = lower($2)")
+                sqlx::query_as("SELECT id, kind, options FROM project_fields WHERE project_id = $1 AND lower(name) = lower($2)")
                     .bind(p.id)
                     .bind(&name)
                     .fetch_optional(&mut **tx)

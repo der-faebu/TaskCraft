@@ -290,7 +290,7 @@ fn yes() -> bool {
 pub async fn preview(State(state): State<AppState>, CurrentUser(user): CurrentUser, Path(key): Path<String>, Json(req): Json<Value>) -> ApiResult<Json<Value>> {
     let (p, _) = by_key(&state, &user, &key, Role::Admin).await?;
     let (headers, rows) = read_csv(req["csv"].as_str().unwrap_or(""))?;
-    let fields: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM custom_fields WHERE project_id = $1").bind(p.id).fetch_all(&state.db).await?;
+    let fields: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM project_fields WHERE project_id = $1").bind(p.id).fetch_all(&state.db).await?;
     let mut used = std::collections::HashSet::new();
     let mut mapping = Map::new();
     for (i, h) in headers.iter().enumerate() {
@@ -433,7 +433,7 @@ pub async fn run(State(state): State<AppState>, CurrentUser(user): CurrentUser, 
         sprints: pairs("sprints").await?,
         versions: pairs("versions").await?,
         components: pairs("components").await?,
-        fields: sqlx::query_as::<_, (Uuid, String, String, Value)>("SELECT id, name, kind, options FROM custom_fields WHERE project_id = $1")
+        fields: sqlx::query_as::<_, (Uuid, String, String, Value)>("SELECT id, name, kind, options FROM project_fields WHERE project_id = $1")
             .bind(p.id)
             .fetch_all(&state.db)
             .await?

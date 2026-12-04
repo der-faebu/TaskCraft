@@ -6,6 +6,19 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
 
 ## [Unreleased]
 
+- **Custom fields of all projects**: workspace admins add custom fields every project of the
+  workspace has (in any project's *Fields & components*), next to each project's own. A
+  project's field can be **shared with all projects**: fields of the same name in other projects
+  merge into it — their values come along, choices matched by label (missing ones added), and
+  the issue types and status rules naming them follow. Values stay on an issue when it moves to
+  another project. REST `POST /projects/{key}/fields` with `shared`, `POST /fields/{id}/share`.
+  (#16)
+- **Exports with custom fields**: CSV and Excel exports of lists and filters get a column per
+  custom field (one per name across projects), with choices, people and checkboxes as text and
+  numbers as numbers. (#17)
+- The list no longer breaks when a column without sorting is added while no sort is chosen.
+  (#15, #18)
+
 - **Test management**: projects get **test cases** (`WEB-T12`) with preconditions, numbered
   steps and an expected result each — or a Given / When / Then scenario —, a priority, labels
   and folders. Cases are **versioned**; a run records the version it executed. A case **covers**

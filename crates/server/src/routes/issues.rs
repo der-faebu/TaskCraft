@@ -405,7 +405,6 @@ pub async fn search(State(state): State<AppState>, CurrentUser(user): CurrentUse
     Ok(Json(json!({"total": r.total, "issues": r.issues})))
 }
 
-/// The same search as CSV (spreadsheet export).
 /// The columns of an export (CSV, Excel) and each issue's values; numbers stay numbers.
 enum Cell {
     Text(String),
@@ -439,6 +438,85 @@ const EXPORT_COLUMNS: [&str; 25] = [
     "Security",
     "Votes",
 ];
+
+/// The custom fields of an export: one column per field name (a shared field, or fields of the
+/// same name in several projects, share one), after the built-in ones.
+struct CustomColumns {
+    names: Vec<String>,
+    /// field id → (column, kind, option id → label)
+    fields: std::collections::HashMap<String, (usize, String, std::collections::HashMap<String, String>)>,
+    /// person id → name
+    people: std::collections::HashMap<String, String>,
+}
+
+impl CustomColumns {
+    async fn load(state: &AppState, issues: &[Summary]) -> ApiResult<Self> {
+        let mut projects: Vec<Uuid> = issues.iter().map(|s| s.project_id).collect();
+        projects.sort();
+        projects.dedup();
+        let defs: Vec<(Uuid, String, String, Value)> =
+            sqlx::query_as("SELECT id, name, kind, options FROM project_fields WHERE project_id = ANY($1) ORDER BY shared DESC, position, lower(name)")
+                .bind(&projects)
+                .fetch_all(&state.db)
+                .await?;
+        let mut names: Vec<String> = Vec::new();
+        let mut fields = std::collections::HashMap::new();
+        for (id, name, kind, options) in defs {
+            let col = match names.iter().position(|n| n.eq_ignore_ascii_case(&name)) {
+                Some(c) => c,
+                // a custom field named like a built-in column stays apart from it
+                None if EXPORT_COLUMNS.iter().any(|b| b.eq_ignore_ascii_case(&name)) => {
+                    names.push(format!("{name} (custom)"));
+                    names.len() - 1
+                }
+                None => {
+                    names.push(name);
+                    names.len() - 1
+                }
+            };
+            let labels =
+                options.as_array().into_iter().flatten().filter_map(|o| Some((o["id"].as_str()?.to_string(), o["label"].as_str()?.to_string()))).collect();
+            fields.insert(id.to_string(), (col, kind, labels));
+        }
+        let mut ids: Vec<Uuid> = Vec::new();
+        for s in issues {
+            for (fid, v) in s.custom.as_object().into_iter().flatten() {
+                if fields.get(fid).is_some_and(|f| f.1 == "user") {
+                    ids.extend(v.as_str().and_then(|u| u.parse::<Uuid>().ok()));
+                }
+            }
+        }
+        let people: Vec<(Uuid, String)> =
+            if ids.is_empty() { Vec::new() } else { sqlx::query_as("SELECT id, name FROM users WHERE id = ANY($1)").bind(&ids).fetch_all(&state.db).await? };
+        Ok(Self { names, fields, people: people.into_iter().map(|(id, n)| (id.to_string(), n)).collect() })
+    }
+
+    /// An issue's values, one cell per column; numbers stay numbers, choices and people by name.
+    fn row(&self, s: &Summary) -> Vec<Cell> {
+        let mut out: Vec<Cell> = self.names.iter().map(|_| Cell::Text(String::new())).collect();
+        for (fid, v) in s.custom.as_object().into_iter().flatten() {
+            let Some((col, kind, labels)) = self.fields.get(fid) else { continue };
+            let label = |x: &Value| x.as_str().map(|id| labels.get(id).cloned().unwrap_or_else(|| id.to_string()));
+            out[*col] = match kind.as_str() {
+                "number" => Cell::Num(v.as_f64()),
+                "checkbox" => Cell::Text(match v.as_bool() {
+                    Some(true) => "Yes".into(),
+                    Some(false) => "No".into(),
+                    None => String::new(),
+                }),
+                "select" => Cell::Text(label(v).unwrap_or_default()),
+                "multiselect" => Cell::Text(v.as_array().into_iter().flatten().filter_map(label).collect::<Vec<_>>().join(", ")),
+                "user" => Cell::Text(v.as_str().map(|u| self.people.get(u).cloned().unwrap_or_default()).unwrap_or_default()),
+                _ => Cell::Text(match v {
+                    Value::String(t) => t.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                }),
+            };
+        }
+        out
+    }
+}
 
 fn export_row(s: &Summary) -> Vec<Cell> {
     use Cell::{Num, Text};
@@ -478,13 +556,15 @@ fn export_row(s: &Summary) -> Vec<Cell> {
 
 pub async fn search_csv(State(state): State<AppState>, CurrentUser(user): CurrentUser, Query(q): Query<SearchQuery>) -> ApiResult<Response> {
     let r = run_search_in(&state, &user, &q.q, q.project.as_deref(), q.subprojects, 1000, 0, default_order(q.order.as_deref())).await?;
+    let custom = CustomColumns::load(&state, &r.issues).await?;
     let mut w = csv::Writer::from_writer(Vec::new());
-    let _ = w.write_record(EXPORT_COLUMNS);
+    let _ = w.write_record(EXPORT_COLUMNS.iter().copied().chain(custom.names.iter().map(String::as_str)));
     // a leading = + - @ would make spreadsheets evaluate the cell
     let safe = |t: &str| if t.starts_with(['=', '+', '-', '@']) { format!("'{t}") } else { t.to_string() };
     for s in &r.issues {
         let row: Vec<String> = export_row(s)
             .into_iter()
+            .chain(custom.row(s))
             .map(|c| match c {
                 Cell::Text(t) => safe(&t),
                 Cell::Num(n) => n.map(|n| n.to_string()).unwrap_or_default(),
@@ -504,13 +584,15 @@ pub async fn search_xlsx(State(state): State<AppState>, CurrentUser(user): Curre
     let mut book = Workbook::new();
     let sheet = book.add_worksheet();
     sheet.set_name("Issues").map_err(x)?;
+    let custom = CustomColumns::load(&state, &r.issues).await?;
     let bold = Format::new().set_bold();
-    for (c, h) in EXPORT_COLUMNS.iter().enumerate() {
+    let headers: Vec<&str> = EXPORT_COLUMNS.iter().copied().chain(custom.names.iter().map(String::as_str)).collect();
+    for (c, h) in headers.iter().enumerate() {
         sheet.write_string_with_format(0, c as u16, *h, &bold).map_err(x)?;
     }
     for (n, s) in r.issues.iter().enumerate() {
         let row = n as u32 + 1;
-        for (c, cell) in export_row(s).into_iter().enumerate() {
+        for (c, cell) in export_row(s).into_iter().chain(custom.row(s)).enumerate() {
             match cell {
                 // text stays text: a formula can't sneak in
                 Cell::Text(t) if !t.is_empty() => {
@@ -525,7 +607,7 @@ pub async fn search_xlsx(State(state): State<AppState>, CurrentUser(user): Curre
     }
     sheet.set_freeze_panes(1, 0).map_err(x)?;
     if !r.issues.is_empty() {
-        sheet.autofilter(0, 0, r.issues.len() as u32, EXPORT_COLUMNS.len() as u16 - 1).map_err(x)?;
+        sheet.autofilter(0, 0, r.issues.len() as u32, headers.len() as u16 - 1).map_err(x)?;
     }
     sheet.set_column_width(1, 48).map_err(x)?;
     let body = book.save_to_buffer().map_err(x)?;
@@ -568,7 +650,7 @@ pub async fn suggest(
     let values: Vec<String> = match field.as_str() {
         "" => {
             let custom: Vec<String> =
-                sqlx::query_scalar("SELECT DISTINCT name FROM custom_fields WHERE project_id = ANY($1)").bind(&visible).fetch_all(&state.db).await?;
+                sqlx::query_scalar("SELECT DISTINCT name FROM project_fields WHERE project_id = ANY($1)").bind(&visible).fetch_all(&state.db).await?;
             let mut all: Vec<String> = [
                 "project",
                 "key",
@@ -713,7 +795,7 @@ pub async fn suggest(
         }
         "blocked" => vec!["true".into(), "false".into()],
         other => {
-            let opts: Vec<Value> = sqlx::query_scalar("SELECT options FROM custom_fields WHERE project_id = ANY($1) AND lower(name) = $2")
+            let opts: Vec<Value> = sqlx::query_scalar("SELECT options FROM project_fields WHERE project_id = ANY($1) AND lower(name) = $2")
                 .bind(&visible)
                 .bind(other)
                 .fetch_all(&state.db)

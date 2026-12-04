@@ -496,6 +496,7 @@ schemas = {
             "kind": enum("text", "number", "select", "multiselect", "date", "user", "checkbox", "url"),
             "options": arr(S("CustomFieldOption"), "choices of select / multiselect fields"),
             "description": ntxt(),
+            "shared": d(boolean, "a field of all projects of the workspace (workspace admins change it); values are keyed by its id in every project"),
         },
         ["id", "name", "kind", "options"],
     ),
@@ -1507,18 +1508,24 @@ op("patch", "/security-levels/{id}", "updateSecurityLevel", "Project configurati
 op("delete", "/security-levels/{id}", "deleteSecurityLevel", "Project configuration", "Delete a security level (project admins)",
    desc="A level that issues carry needs `replaceWith`: another level of the project for them, or `none` to make them public.",
    query=[q("replaceWith", "another security level's id, or none")], res=NO)
-op("post", "/projects/{key}/fields", "createCustomField", "Project configuration", "Add a custom field (project admins)",
-   desc="The name can't be a built-in TQL field; in queries custom fields are used by name.",
+op("post", "/projects/{key}/fields", "createCustomField", "Project configuration", "Add a custom field (project admins), or one of all projects (workspace admins)",
+   desc="The name can't be a built-in TQL field, nor one the project or the workspace's shared fields already use; in queries custom fields are used by name. "
+        "With `shared` the field belongs to every project of the workspace.",
    req=body(obj({
        "name": txt,
        "kind": enum("text", "number", "select", "multiselect", "date", "user", "checkbox", "url"),
        "options": arr(S("CustomFieldOption"), "choices of select / multiselect fields (each needs a label)"),
        "description": txt,
+       "shared": d(boolean, "a field of all projects of the workspace (workspace admins only)"),
    }, ["name", "kind"])), res=created(B_ID), err="409")
 op("patch", "/fields/{id}", "updateCustomField", "Project configuration", "Rename a custom field, describe it or replace its options (project admins)",
    desc="The kind can't change. Keep option ids to keep the values that use them.",
    req=body(obj({"name": txt, "description": ntxt(), "options": arr(S("CustomFieldOption"))})), res=NO, err="409")
-op("delete", "/fields/{id}", "deleteCustomField", "Project configuration", "Delete a custom field and its values (project admins)", res=NO)
+op("delete", "/fields/{id}", "deleteCustomField", "Project configuration", "Delete a custom field and its values (project admins; workspace admins for a field of all projects)", res=NO)
+op("post", "/fields/{id}/share", "shareCustomField", "Project configuration", "Make a project's custom field one of all projects (workspace admins)",
+   desc="Fields of the same name in other projects merge into it: their values move over (choices matched by label, missing ones added), the issue types and status rules naming them follow, and they are removed. "
+        "They must be of the same kind.",
+   res=ok(obj({"merged": d(num, "how many other projects' fields were merged into it")}, ["merged"])))
 op("get", "/projects/{key}/automation", "listAutomationRules", "Project configuration", "Automation rules of a project", res=ok(arr(S("AutomationRule"))))
 op("post", "/projects/{key}/automation", "createAutomationRule", "Project configuration", "Add an automation rule (project admins)",
    desc="When the trigger fires and the issue matches the TQL condition, the actions run. Scheduled rules act on every issue matching the condition.",

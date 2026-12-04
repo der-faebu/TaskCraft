@@ -131,7 +131,10 @@ pub async fn model(state: &AppState, project: Uuid) -> anyhow::Result<(Model, Ve
         );
     }
     let fields: Vec<(Uuid, String, String, Value)> =
-        sqlx::query_as("SELECT id, name, kind, options FROM custom_fields WHERE project_id = $1 ORDER BY position").bind(project).fetch_all(db).await?;
+        sqlx::query_as("SELECT id, name, kind, options FROM project_fields WHERE project_id = $1 ORDER BY shared DESC, position")
+            .bind(project)
+            .fetch_all(db)
+            .await?;
     // select options by id → label
     let mut option_labels: HashMap<String, String> = HashMap::new();
     let mut field_kinds: HashMap<String, String> = HashMap::new();

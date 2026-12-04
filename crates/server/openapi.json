@@ -11399,9 +11399,9 @@
     "tags": [
      "Project configuration"
     ],
-    "summary": "Add a custom field (project admins)",
+    "summary": "Add a custom field (project admins), or one of all projects (workspace admins)",
     "operationId": "createCustomField",
-    "description": "The name can't be a built-in TQL field; in queries custom fields are used by name.",
+    "description": "The name can't be a built-in TQL field, nor one the project or the workspace's shared fields already use; in queries custom fields are used by name. With `shared` the field belongs to every project of the workspace.",
     "parameters": [
      {
       "name": "key",
@@ -11445,6 +11445,10 @@
          },
          "description": {
           "type": "string"
+         },
+         "shared": {
+          "type": "boolean",
+          "description": "a field of all projects of the workspace (workspace admins only)"
          }
         },
         "required": [
@@ -11565,7 +11569,7 @@
     "tags": [
      "Project configuration"
     ],
-    "summary": "Delete a custom field and its values (project admins)",
+    "summary": "Delete a custom field and its values (project admins; workspace admins for a field of all projects)",
     "operationId": "deleteCustomField",
     "parameters": [
      {
@@ -11582,6 +11586,61 @@
     "responses": {
      "204": {
       "description": "Done (no content)"
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
+  "/fields/{id}/share": {
+   "post": {
+    "tags": [
+     "Project configuration"
+    ],
+    "summary": "Make a project's custom field one of all projects (workspace admins)",
+    "operationId": "shareCustomField",
+    "description": "Fields of the same name in other projects merge into it: their values move over (choices matched by label, missing ones added), the issue types and status rules naming them follow, and they are removed. They must be of the same kind.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "id",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "merged": {
+           "type": "integer",
+           "description": "how many other projects' fields were merged into it"
+          }
+         },
+         "required": [
+          "merged"
+         ]
+        }
+       }
+      }
      },
      "400": {
       "$ref": "#/components/responses/BadRequest"
@@ -27801,6 +27860,10 @@
        "string",
        "null"
       ]
+     },
+     "shared": {
+      "type": "boolean",
+      "description": "a field of all projects of the workspace (workspace admins change it); values are keyed by its id in every project"
      }
     },
     "required": [

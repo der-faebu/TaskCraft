@@ -227,6 +227,7 @@ pub fn api() -> Router<AppState> {
         .route("/versions/{id}/wiki-page", post(integrations::version_page))
         .route("/components/{id}", patch(projects::update_component).delete(projects::delete_component))
         .route("/fields/{id}", patch(projects::update_field).delete(projects::delete_field))
+        .route("/fields/{id}/share", post(projects::share_field))
         .route("/security-levels/{id}", patch(projects::update_security_level).delete(projects::delete_security_level))
         .route("/automation/{id}", patch(projects::update_rule).delete(projects::delete_rule))
         .route("/labels", get(projects::labels))

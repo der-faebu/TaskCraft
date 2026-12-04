@@ -86,7 +86,8 @@ Both board kinds can be filtered (assignee, type, label, text) and configured by
 
 The **List** of a project, and **Filters** across all projects, show issues as a table: choose
 columns, sort, group, edit in place, select several issues to change them at once, and export
-them as CSV or Excel.
+them as CSV or Excel. Exports hold the custom fields too, a column per field name, with choices
+and people by name.
 
 The search field understands plain words (titles, descriptions, file names and the text inside
 attached files; word forms count, so *invoices* finds *invoice*) and **TQL**, TaskCraft's query

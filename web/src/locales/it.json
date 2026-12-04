@@ -3416,5 +3416,18 @@
   "Your WikiCraft token was removed": "Il tuo token WikiCraft è stato rimosso",
   "Your work": "Il tuo lavoro",
   "yours": "tua",
-  "Zoom": "Zoom"
+  "Zoom": "Zoom",
+  "{name} is now a field of all projects": "{name} è ora un campo di tutti i progetti",
+  "Add field for all projects": "Aggiungi campo per tutti i progetti",
+  "Edit field of all projects": "Modifica campo di tutti i progetti",
+  "Every project of the workspace gets this field, and only workspace admins change it afterwards. Fields called {name} in other projects are merged into it: their values move over (options matched by label, missing ones added) and they are removed.": "Ogni progetto dello spazio di lavoro riceve questo campo, e in seguito solo gli amministratori dello spazio di lavoro possono modificarlo. I campi chiamati {name} in altri progetti vengono uniti a questo: i loro valori vengono trasferiti (opzioni abbinate per etichetta, quelle mancanti aggiunte) e i campi vengono rimossi.",
+  "Fields every project of the workspace has, with the same options, so searches, filters, dashboards and exports work across projects. Only workspace admins change them.": "Campi presenti in ogni progetto dello spazio di lavoro, con le stesse opzioni, così ricerche, filtri, dashboard ed esportazioni funzionano tra progetti. Solo gli amministratori dello spazio di lavoro li modificano.",
+  "Fields every project of the workspace has. Only workspace admins change them.": "Campi presenti in ogni progetto dello spazio di lavoro. Solo gli amministratori dello spazio di lavoro li modificano.",
+  "Fields of all projects": "Campi di tutti i progetti",
+  "It is removed from all projects, and its values from every issue. This can’t be undone.": "Viene rimosso da tutti i progetti e i suoi valori da tutti i ticket. L’operazione non può essere annullata.",
+  "New field for all projects": "Nuovo campo per tutti i progetti",
+  "None yet. Add one here, or share a field of this project with all projects.": "Nessuno per ora. Aggiungine uno qui, oppure condividi un campo di questo progetto con tutti i progetti.",
+  "Share {name} with all projects": "Condividi {name} con tutti i progetti",
+  "Share {name} with all projects?": "Condividere {name} con tutti i progetti?",
+  "Share with all projects": "Condividi con tutti i progetti"
 }

@@ -19,14 +19,15 @@ One binary, PostgreSQL, optional S3. Built with the same stack as WikiCraft.
 - **Issues**: rich-text descriptions with checklists, `@mentions` and `#issue` references; type
   (epics, stories, tasks, bugs, sub-tasks, your own), status, priority, assignee, reporter, labels,
   epic / parent, sprint, releases (fixed in, found in), components, story points, estimate and time spent, start and due
-  dates, custom fields (text, number, single and multiple choice, date, person, checkbox, URL)
+  dates, custom fields (text, number, single and multiple choice, date, person, checkbox, URL) of
+  the project or **of all projects of the workspace**
 - **Links** (blocks / is blocked by, relates, duplicates, clones, and **link types** of the
   workspace's own, like *causes / is caused by*, optionally a dependency) — blocked issues are
   flagged everywhere — plus web links, wiki pages and attachments (drag & drop)
 - **Comments** with mentions and reactions, **watchers**, in-app **notifications** (also by
   e-mail: bundled a couple of minutes after, or as a daily digest at 08:00 local time), a
   full **history** of every change, **votes**, **time logs** and a weekly **timesheet**; lists
-  as CSV or **Excel**, issues and lists printed or saved as PDF (a print view)
+  as CSV or **Excel** (custom fields included), issues and lists printed or saved as PDF (a print view)
 - **Time tracking**: an original and a remaining estimate (following the time logged, or set by
   hand — logging time can reduce it, keep it or set it anew); **time categories** (Development,
   Meetings, …) with a billable default; a **time report** grouped by person, project, issue,

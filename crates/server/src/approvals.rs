@@ -107,7 +107,7 @@ pub async fn check_config(state: &AppState, workspace: Uuid, project: Uuid, stat
                 },
                 "field" => {
                     let id = id_of(&a["id"], "a field")?;
-                    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM custom_fields WHERE id = $1 AND project_id = $2 AND kind = 'user')")
+                    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM project_fields WHERE id = $1 AND project_id = $2 AND kind = 'user')")
                         .bind(id)
                         .bind(project)
                         .fetch_one(&state.db)

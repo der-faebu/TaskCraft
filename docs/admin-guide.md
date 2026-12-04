@@ -200,7 +200,11 @@ reports can then include the whole tree.
 - **Issue types**: icons, levels (epic, standard, sub-task), a description template, and per type
   which fields are hidden or required.
 - **Fields & components**: custom fields (text, number, select, multi-select, date, person,
-  checkbox, link) and components with their leads.
+  checkbox, link) and components with their leads. Workspace admins also add **fields of all
+  projects** there — one definition every project of the workspace has, so searches, filters,
+  dashboards and exports line up across projects — or share a project's field with all projects:
+  fields of the same name in other projects merge into it, their values come along (choices
+  matched by label).
 - **Boards**: columns and the statuses in them, WIP limits, a base filter, quick filters, card
   fields and swimlanes.
 - **Templates**: issue templates, and recurring issues created on a schedule.
