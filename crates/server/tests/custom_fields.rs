@@ -69,6 +69,11 @@ async fn workspace_fields_are_shared_merged_and_exported() {
     issue("TWO", "Cannot log in", json!({customer.as_str(): "Globex", b.as_str(): option("TWO", &b, "Login").await})).await;
     issue("TWO", "Slow report", json!({b.as_str(): option("TWO", &b, "Reports").await})).await;
 
+    // TWO's service desk form shows its field
+    let (st, v) =
+        send(&admin, Method::PUT, app.url("/projects/TWO/portal"), json!({"form": {"enabled": true, "title": "Help", "custom": [{"id": b.as_str()}]}})).await;
+    assert!(st < 300, "{st} {v}");
+
     // sharing ONE's field takes TWO's along: one field, values kept, options merged by label
     assert_eq!(send(&mia, Method::POST, app.url(&format!("/fields/{a}/share")), json!({})).await.0, 403);
     let (st, r) = send(&admin, Method::POST, app.url(&format!("/fields/{a}/share")), json!({})).await;
@@ -80,6 +85,9 @@ async fn workspace_fields_are_shared_merged_and_exported() {
     assert_eq!(labels, ["Billing", "Login", "Reports"]);
     let two = get(&admin, app.url("/projects/TWO")).await;
     assert_eq!(two["fields"].as_array().unwrap().iter().filter(|f| f["name"].as_str().unwrap().eq_ignore_ascii_case("module")).count(), 1);
+
+    let form = get(&admin, app.url("/projects/TWO")).await;
+    assert_eq!(form["settings"]["portal"]["form"]["custom"][0]["id"], a.as_str(), "the form shows the shared field: {}", form["settings"]);
 
     let titles = |q: &str| {
         let (c, url, q) = (admin.clone(), app.url("/search"), q.to_string());

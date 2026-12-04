@@ -10,7 +10,7 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
   workspace has (in any project's *Fields & components*), next to each project's own. A
   project's field can be **shared with all projects**: fields of the same name in other projects
   merge into it — their values come along, choices matched by label (missing ones added), and
-  the issue types and status rules naming them follow. Values stay on an issue when it moves to
+  the issue types, status rules and service desk forms naming them follow. Values stay on an issue when it moves to
   another project. REST `POST /projects/{key}/fields` with `shared`, `POST /fields/{id}/share`.
   (#16)
 - **Exports with custom fields**: CSV and Excel exports of lists and filters get a column per

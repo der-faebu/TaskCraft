@@ -1673,6 +1673,17 @@ pub async fn share_field(State(state): State<AppState>, CurrentUser(user): Curre
             .bind(&nk)
             .execute(&mut *tx)
             .await?;
+        // and the service desk forms that showed it show the shared one
+        let (ok, nk) = (format!("\"{old}\""), format!("\"{new}\""));
+        sqlx::query(
+            "UPDATE projects SET settings = jsonb_set(settings, '{portal}', replace((settings->'portal')::text, $2, $3)::jsonb)
+              WHERE workspace_id = $1 AND (settings->'portal')::text LIKE '%' || $2 || '%'",
+        )
+        .bind(ws)
+        .bind(&ok)
+        .bind(&nk)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM custom_fields WHERE id = $1").bind(other).execute(&mut *tx).await?;
     }
     sqlx::query(
