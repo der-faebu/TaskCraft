@@ -83,23 +83,26 @@ pub fn validate_url(url: &str) -> Result<Url, String> {
     Ok(u)
 }
 
-async fn resolve(u: &Url, allow_private: bool) -> Result<SocketAddr, String> {
+/// Every address of the URL's host, all checked; a client pinned to them tries them in turn.
+async fn resolve(u: &Url, allow_private: bool) -> Result<Vec<SocketAddr>, String> {
     let host = u.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_string();
     let port = u.port_or_known_default().unwrap_or(443);
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port)).await.map_err(|e| format!("can't resolve {host}: {e}"))?.collect();
-    let first = *addrs.first().ok_or_else(|| format!("{host} has no address"))?;
+    if addrs.is_empty() {
+        return Err(format!("{host} has no address"));
+    }
     if !allow_private && let Some(bad) = addrs.iter().find(|a| is_private(a.ip())) {
         return Err(format!("{host} resolves to a private address ({}); set TASKCRAFT_WEBHOOK_ALLOW_PRIVATE=true for internal targets", bad.ip()));
     }
-    Ok(first)
+    Ok(addrs)
 }
 
-/// A client for one request to `u`, pinned to an address that was checked (private ones only
+/// A client for one request to `u`, pinned to the addresses that were checked (private ones only
 /// with `TASKCRAFT_WEBHOOK_ALLOW_PRIVATE`); it follows no redirects.
 pub async fn pinned_client(state: &AppState, u: &Url, timeout_secs: u64) -> Result<reqwest::Client, String> {
-    let addr = resolve(u, state.config.webhook_allow_private).await?;
+    let addrs = resolve(u, state.config.webhook_allow_private).await?;
     reqwest::Client::builder()
-        .resolve(u.host_str().unwrap_or_default(), addr)
+        .resolve_to_addrs(u.host_str().unwrap_or_default(), &addrs)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(concat!("TaskCraft/", env!("CARGO_PKG_VERSION")))
@@ -140,11 +143,11 @@ pub async fn send_chat(state: &AppState, url: &str, body: &Value) -> Result<u16,
 /// One POST of JSON to a checked address (`signed`: the event and its signature).
 async fn post(state: &AppState, url: &str, body: Vec<u8>, signed: Option<(&str, &str)>) -> Result<u16, String> {
     let u = validate_url(url)?;
-    let addr = resolve(&u, state.config.webhook_allow_private).await?;
+    let addrs = resolve(&u, state.config.webhook_allow_private).await?;
     let host = u.host_str().unwrap_or_default().to_string();
-    // pinned to the checked address: a second DNS answer can't redirect the request
+    // pinned to the checked addresses: a second DNS answer can't redirect the request
     let client = reqwest::Client::builder()
-        .resolve(&host, addr)
+        .resolve_to_addrs(&host, &addrs)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .user_agent(concat!("TaskCraft-Webhooks/", env!("CARGO_PKG_VERSION")))
