@@ -6,6 +6,8 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 - **Custom fields of all projects**: workspace admins add custom fields every project of the
   workspace has (in any project's *Fields & components*), next to each project's own. A
   project's field can be **shared with all projects**: fields of the same name in other projects
@@ -140,6 +142,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
   or any model behind an OpenAI-compatible API — also one running in your own network; similar
   issues while typing a new one (no AI needed).
 - Checklist boxes in texts are 24 px targets.
+- Webhooks, extensions' HTTP calls and Git server calls try every address of a host (all of
+  them checked) instead of only the first: a host whose first address doesn't answer — such as
+  `localhost` resolving to `::1` first while the service listens on IPv4 — no longer fails.
 
 ## [0.1.0] - 2026-11-13
 
