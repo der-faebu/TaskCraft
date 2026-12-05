@@ -112,7 +112,9 @@ impl Repo {
         let port = u.port_or_known_default().unwrap_or(443);
         let addrs: Vec<std::net::SocketAddr> =
             tokio::net::lookup_host((host.as_str(), port)).await.map_err(|e| other(format!("can't resolve {host}: {e}")))?.collect();
-        let first = *addrs.first().ok_or_else(|| other(format!("{host} has no address")))?;
+        if addrs.is_empty() {
+            return Err(other(format!("{host} has no address")));
+        }
         if !state.config.webhook_allow_private
             && let Some(bad) = addrs.iter().find(|a| crate::webhooks::is_private(a.ip()))
         {
@@ -122,7 +124,7 @@ impl Repo {
             )));
         }
         let client = reqwest::Client::builder()
-            .resolve(&host, first)
+            .resolve_to_addrs(&host, &addrs)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .user_agent(concat!("TaskCraft/", env!("CARGO_PKG_VERSION")))

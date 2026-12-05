@@ -440,7 +440,7 @@ async fn apply(state: &AppState, bot: &Actor, s: &Summary, fx: Effects) -> ApiRe
         let mut custom = Map::new();
         for (name, value) in fx.custom {
             let def: Option<(Uuid, String, Value)> =
-                sqlx::query_as("SELECT id, kind, options FROM custom_fields WHERE project_id = $1 AND lower(name) = lower($2)")
+                sqlx::query_as("SELECT id, kind, options FROM project_fields WHERE project_id = $1 AND lower(name) = lower($2)")
                     .bind(s.project_id)
                     .bind(&name)
                     .fetch_optional(&state.db)

@@ -79,6 +79,9 @@ pub struct Project {
     pub parent: Option<String>,
     /// how texts refer to its issues across projects (`owner/repo`), when they do
     pub path: Option<String>,
+    /// settings a project the import creates takes over (a TaskCraft export: `estimation`, `workflow`)
+    #[serde(default)]
+    pub settings: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -100,6 +103,11 @@ pub struct Status {
     /// it keeps the source's category (missing ones are created rather than matched loosely)
     #[serde(default)]
     pub exact: bool,
+    /// its place in the workflow, when the source says
+    #[serde(default)]
+    pub position: Option<f64>,
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -107,6 +115,12 @@ pub struct IssueType {
     pub name: String,
     /// 1 epic, 0 standard, -1 sub-task
     pub level: i16,
+    #[serde(default)]
+    pub position: Option<f64>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -158,6 +172,8 @@ pub struct CustomField {
     pub kind: String,
     /// the choices of a select
     pub options: Vec<String>,
+    #[serde(default)]
+    pub position: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -381,6 +397,14 @@ pub struct Model {
     /// with their versions and coverage, plans, and runs with their results
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<serde_json::Value>,
+    /// the source's whole configuration comes over — all its statuses, types, sprints and
+    /// fields, also those no issue uses — and in projects the import creates it replaces the
+    /// template's (a TaskCraft export)
+    #[serde(default)]
+    pub whole_config: bool,
+    /// a restricted workflow's allowed moves: status id → status id
+    #[serde(default)]
+    pub transitions: Vec<(String, String)>,
 }
 
 impl Model {

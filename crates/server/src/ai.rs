@@ -419,7 +419,7 @@ pub async fn tql(State(state): State<AppState>, CurrentUser(user): CurrentUser, 
     };
     let statuses = names("SELECT DISTINCT name FROM statuses WHERE project_id = ANY($1) ORDER BY name LIMIT 80").await?;
     let types = names("SELECT DISTINCT name FROM issue_types WHERE project_id = ANY($1) ORDER BY name LIMIT 40").await?;
-    let fields = names("SELECT DISTINCT name FROM custom_fields WHERE project_id = ANY($1) ORDER BY name LIMIT 60").await?;
+    let fields = names("SELECT DISTINCT name FROM project_fields WHERE project_id = ANY($1) ORDER BY name LIMIT 60").await?;
     let labels =
         names("SELECT DISTINCT l.label FROM issue_labels l JOIN issues i ON i.id = l.issue_id WHERE i.project_id = ANY($1) ORDER BY 1 LIMIT 80").await?;
     let lang = lang_of(req.lang.as_deref());

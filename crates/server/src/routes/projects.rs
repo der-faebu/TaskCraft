@@ -151,8 +151,8 @@ pub async fn get(State(state): State<AppState>, CurrentUser(user): CurrentUser, 
             .bind(p.id)
             .fetch_all(&state.db)
             .await?;
-    let fields: Vec<(Uuid, String, String, Value, Option<String>)> =
-        sqlx::query_as("SELECT id, name, kind, options, description FROM custom_fields WHERE project_id = $1 ORDER BY position")
+    let fields: Vec<(Uuid, String, String, Value, Option<String>, bool)> =
+        sqlx::query_as("SELECT id, name, kind, options, description, shared FROM project_fields WHERE project_id = $1 ORDER BY shared DESC, position")
             .bind(p.id)
             .fetch_all(&state.db)
             .await?;
@@ -200,7 +200,7 @@ pub async fn get(State(state): State<AppState>, CurrentUser(user): CurrentUser, 
             "types": types.iter().map(|(id, n, i, c, l, t, f)| json!({"id": id, "name": n, "icon": i, "color": c, "level": l, "template": t, "fields": f})).collect::<Vec<_>>(),
             "versions": versions.iter().map(|(id, n, d, s, sd, rd, ra)| json!({"id": id, "name": n, "description": d, "status": s, "startDate": sd, "releaseDate": rd, "releasedAt": ra})).collect::<Vec<_>>(),
             "components": components.iter().map(|(id, n, d, l)| json!({"id": id, "name": n, "description": d, "leadId": l})).collect::<Vec<_>>(),
-            "fields": fields.iter().map(|(id, n, k, o, d)| json!({"id": id, "name": n, "kind": k, "options": o, "description": d})).collect::<Vec<_>>(),
+            "fields": fields.iter().map(|(id, n, k, o, d, sh)| json!({"id": id, "name": n, "kind": k, "options": o, "description": d, "shared": sh})).collect::<Vec<_>>(),
             "securityLevels": security_levels,
             "subprojects": subprojects.iter().map(|(id, k, n, i, c)| json!({"id": id, "key": k, "name": n, "icon": i, "color": c})).collect::<Vec<_>>(),
             "parent": parent.map(|(k, n)| json!({"key": k, "name": n})),
@@ -1467,6 +1467,7 @@ fn clean_options(v: &Value) -> ApiResult<Value> {
     Ok(Value::Array(out))
 }
 
+/// Adds a field to a project, or with `"shared": true` to the whole workspace (workspace admins).
 pub async fn create_field(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -1474,26 +1475,95 @@ pub async fn create_field(
     Json(req): Json<Value>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let (p, _) = by_key(&state, &user, &key, Role::Admin).await?;
+    let shared = req["shared"].as_bool().unwrap_or(false);
+    if shared && !user.is_admin() {
+        return Err(ApiError::Denied("only workspace admins add fields for all projects".into()));
+    }
     let name = req["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| ApiError::bad("a field needs a name"))?;
     if crate::query::builtin_fields().contains(&name.to_lowercase().as_str()) {
         return Err(ApiError::bad(format!("{name} is a built-in field name; pick another")));
     }
     let kind =
         req["kind"].as_str().filter(|k| FIELD_KINDS.contains(k)).ok_or_else(|| ApiError::bad(format!("kind must be one of {}", FIELD_KINDS.join(", "))))?;
+    field_name_free(&state, user.workspace_id, if shared { None } else { Some(p.id) }, name, None).await?;
     let id = new_id();
     sqlx::query(
-        "INSERT INTO custom_fields (id, project_id, name, kind, options, description, position) VALUES ($1, $2, $3, $4, $5, $6, (SELECT COALESCE(max(position), 0) + 1 FROM custom_fields WHERE project_id = $2))",
+        "INSERT INTO custom_fields (id, project_id, workspace_id, name, kind, options, description, position)
+         VALUES ($1, $2, $7, $3, $4, $5, $6, (SELECT COALESCE(max(position), 0) + 1 FROM custom_fields WHERE project_id IS NOT DISTINCT FROM $2 AND workspace_id = $7))",
     )
     .bind(id)
-    .bind(p.id)
+    .bind((!shared).then_some(p.id))
     .bind(name)
     .bind(kind)
     .bind(clean_options(&req["options"])?)
     .bind(req["description"].as_str())
+    .bind(user.workspace_id)
     .execute(&state.db)
     .await?;
     changed(&state, &user, p.id).await;
     Ok((StatusCode::CREATED, Json(json!({"id": id}))))
+}
+
+/// A name a field can take: no other field of the project (`Some`) or of the workspace's shared
+/// ones may have it, and a shared field (`None`) may not take a name a project already uses.
+async fn field_name_free(state: &AppState, workspace: Uuid, project: Option<Uuid>, name: &str, except: Option<Uuid>) -> ApiResult<()> {
+    let taken: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE(p.name, '') FROM custom_fields f LEFT JOIN projects p ON p.id = f.project_id
+          WHERE f.workspace_id = $1 AND lower(f.name) = lower($2) AND f.id IS DISTINCT FROM $4
+            AND (f.project_id IS NULL OR $3::uuid IS NULL OR f.project_id = $3)
+          ORDER BY 1",
+    )
+    .bind(workspace)
+    .bind(name)
+    .bind(project)
+    .bind(except)
+    .fetch_all(&state.db)
+    .await?;
+    if taken.is_empty() {
+        return Ok(());
+    }
+    if taken.iter().any(String::is_empty) {
+        return Err(ApiError::bad(format!("All projects already have a field {name}")));
+    }
+    if project.is_some() {
+        return Err(ApiError::bad(format!("This project already has a field {name}")));
+    }
+    Err(ApiError::bad(format!(
+        "{} already have a field {name}: share one of them with all projects instead (it takes the others' values along)",
+        taken.join(", ")
+    )))
+}
+
+/// The project a field belongs to (project admins), or `None` for a field of the whole
+/// workspace (workspace admins).
+async fn field_scope(state: &AppState, user: &User, id: Uuid) -> ApiResult<Option<Uuid>> {
+    let row: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT project_id FROM custom_fields WHERE id = $1 AND workspace_id = $2")
+        .bind(id)
+        .bind(user.workspace_id)
+        .fetch_optional(&state.db)
+        .await?;
+    match row.ok_or(ApiError::NotFound("field"))?.0 {
+        Some(p) => {
+            access::require(state, user, p, Role::Admin).await?;
+            Ok(Some(p))
+        }
+        None if user.is_admin() => Ok(None),
+        None => Err(ApiError::Denied("only workspace admins change fields of all projects".into())),
+    }
+}
+
+/// Tells every project a field reaches that its settings changed.
+async fn field_changed(state: &AppState, user: &User, project: Option<Uuid>) {
+    match project {
+        Some(p) => changed(state, user, p).await,
+        None => {
+            let all: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM projects WHERE workspace_id = $1").bind(user.workspace_id).fetch_all(&state.db).await.unwrap_or_default();
+            for p in all {
+                changed(state, user, p).await;
+            }
+        }
+    }
 }
 
 pub async fn update_field(
@@ -1502,8 +1572,12 @@ pub async fn update_field(
     Path(id): Path<Uuid>,
     Json(req): Json<Value>,
 ) -> ApiResult<StatusCode> {
-    let project = status_project(&state, &user, id, "custom_fields").await?;
+    let project = field_scope(&state, &user, id).await?;
     if let Some(n) = req["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
+        if crate::query::builtin_fields().contains(&n.to_lowercase().as_str()) {
+            return Err(ApiError::bad(format!("{n} is a built-in field name; pick another")));
+        }
+        field_name_free(&state, user.workspace_id, project, n, Some(id)).await?;
         sqlx::query("UPDATE custom_fields SET name = $2 WHERE id = $1").bind(id).bind(n).execute(&state.db).await?;
     }
     if req.get("description").is_some() {
@@ -1512,34 +1586,153 @@ pub async fn update_field(
     if req.get("options").is_some() {
         sqlx::query("UPDATE custom_fields SET options = $2 WHERE id = $1").bind(id).bind(clean_options(&req["options"])?).execute(&state.db).await?;
     }
-    changed(&state, &user, project).await;
+    field_changed(&state, &user, project).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Makes a project's field one of all projects of the workspace (workspace admins). Fields of the
+/// same name in other projects merge into it: their values move over (choices matched by label,
+/// missing ones added) and they are removed.
+pub async fn share_field(State(state): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    if !user.is_admin() {
+        return Err(ApiError::Denied("only workspace admins share fields with all projects".into()));
+    }
+    let ws = user.workspace_id;
+    let mut tx = state.db.begin().await?;
+    let (project, name, kind, options): (Option<Uuid>, String, String, Value) =
+        sqlx::query_as("SELECT project_id, name, kind, options FROM custom_fields WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
+            .bind(id)
+            .bind(ws)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound("field"))?;
+    if project.is_none() {
+        return Ok(Json(json!({"merged": 0})));
+    }
+    let others: Vec<(Uuid, String, Value, String)> = sqlx::query_as(
+        "SELECT f.id, f.kind, f.options, p.name FROM custom_fields f JOIN projects p ON p.id = f.project_id
+          WHERE f.workspace_id = $1 AND lower(f.name) = lower($2) AND f.id <> $3 ORDER BY p.name",
+    )
+    .bind(ws)
+    .bind(&name)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let clash: Vec<&str> = others.iter().filter(|o| o.1 != kind).map(|o| o.3.as_str()).collect();
+    if !clash.is_empty() {
+        return Err(ApiError::bad(format!("{name} is a different kind of field in {}; rename or remove it there first", clash.join(", "))));
+    }
+    let mut merged: Vec<Value> = options.as_array().cloned().unwrap_or_default();
+    for (other, _, opts, _) in &others {
+        // their choices → ours, by label
+        let mut map = serde_json::Map::new();
+        for o in opts.as_array().into_iter().flatten() {
+            let (Some(oid), Some(label)) = (o["id"].as_str(), o["label"].as_str()) else { continue };
+            let found =
+                merged.iter().find(|m| m["label"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(label))).and_then(|m| m["id"].as_str()).map(str::to_string);
+            let target = match found {
+                Some(t) => t,
+                None => {
+                    let fresh = if merged.iter().any(|m| m["id"].as_str() == Some(oid)) {
+                        uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
+                    } else {
+                        oid.to_string()
+                    };
+                    merged.push(json!({"id": fresh, "label": label, "color": o["color"]}));
+                    fresh
+                }
+            };
+            map.insert(oid.to_string(), json!(target));
+        }
+        let (old, new) = (other.to_string(), id.to_string());
+        sqlx::query(
+            "UPDATE issues SET custom = (custom - $2) || jsonb_build_object($3::text,
+                    CASE WHEN jsonb_typeof(custom->$2) = 'array'
+                         THEN (SELECT COALESCE(jsonb_agg(COALESCE($4::jsonb->(x #>> '{}'), x)), '[]') FROM jsonb_array_elements(custom->$2) x)
+                         WHEN jsonb_typeof(custom->$2) = 'string' THEN COALESCE($4::jsonb->(custom->>$2), custom->$2)
+                         ELSE custom->$2 END)
+              WHERE workspace_id = $1 AND custom ? $2",
+        )
+        .bind(ws)
+        .bind(&old)
+        .bind(&new)
+        .bind(Value::Object(map))
+        .execute(&mut *tx)
+        .await?;
+        // the types and status rules that hid or required it now name the shared one
+        let (ok, nk) = (format!("\"custom:{old}\""), format!("\"custom:{new}\""));
+        sqlx::query("UPDATE issue_types SET fields = replace(fields::text, $2, $3)::jsonb WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = $1) AND fields::text LIKE '%' || $2 || '%'")
+            .bind(ws)
+            .bind(&ok)
+            .bind(&nk)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE statuses SET rules = replace(rules::text, $2, $3)::jsonb WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = $1) AND rules::text LIKE '%' || $2 || '%'")
+            .bind(ws)
+            .bind(&ok)
+            .bind(&nk)
+            .execute(&mut *tx)
+            .await?;
+        // and the service desk forms that showed it show the shared one
+        let (ok, nk) = (format!("\"{old}\""), format!("\"{new}\""));
+        sqlx::query(
+            "UPDATE projects SET settings = jsonb_set(settings, '{portal}', replace((settings->'portal')::text, $2, $3)::jsonb)
+              WHERE workspace_id = $1 AND (settings->'portal')::text LIKE '%' || $2 || '%'",
+        )
+        .bind(ws)
+        .bind(&ok)
+        .bind(&nk)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM custom_fields WHERE id = $1").bind(other).execute(&mut *tx).await?;
+    }
+    sqlx::query(
+        "UPDATE custom_fields SET project_id = NULL, options = $2,
+                position = (SELECT COALESCE(max(position), 0) + 1 FROM custom_fields WHERE project_id IS NULL AND workspace_id = $3)
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(Value::Array(merged))
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    field_changed(&state, &user, None).await;
+    Ok(Json(json!({"merged": others.len()})))
+}
+
 pub async fn delete_field(State(state): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let project = status_project(&state, &user, id, "custom_fields").await?;
+    let scope = field_scope(&state, &user, id).await?;
     sqlx::query("DELETE FROM custom_fields WHERE id = $1").bind(id).execute(&state.db).await?;
-    sqlx::query("UPDATE issues SET custom = custom - $2 WHERE project_id = $1 AND custom ? $2").bind(project).bind(id.to_string()).execute(&state.db).await?;
+    // a shared field's values may sit on issues of every project (also ones that moved)
+    sqlx::query("UPDATE issues SET custom = custom - $3 WHERE workspace_id = $1 AND ($2::uuid IS NULL OR project_id = $2) AND custom ? $3")
+        .bind(user.workspace_id)
+        .bind(scope)
+        .bind(id.to_string())
+        .execute(&state.db)
+        .await?;
     // nothing may go on hiding or requiring it (types, status rules)
     let key = format!("custom:{id}");
     sqlx::query(
         "UPDATE issue_types SET fields = (SELECT COALESCE(jsonb_object_agg(k, (SELECT COALESCE(jsonb_agg(x), '[]') FROM jsonb_array_elements(v) x WHERE x <> to_jsonb($2::text))), '{}')
                                            FROM jsonb_each(fields) AS e(k, v))
-          WHERE project_id = $1",
+          WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = $3 AND ($1::uuid IS NULL OR id = $1))",
     )
-    .bind(project)
+    .bind(scope)
     .bind(&key)
+    .bind(user.workspace_id)
     .execute(&state.db)
     .await?;
     sqlx::query(
         "UPDATE statuses SET rules = jsonb_set(rules, '{require}', (SELECT COALESCE(jsonb_agg(x), '[]') FROM jsonb_array_elements(rules->'require') x WHERE x <> to_jsonb($2::text)))
-          WHERE project_id = $1 AND rules ? 'require'",
+          WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = $3 AND ($1::uuid IS NULL OR id = $1)) AND rules ? 'require'",
     )
-    .bind(project)
+    .bind(scope)
     .bind(&key)
+    .bind(user.workspace_id)
     .execute(&state.db)
     .await?;
-    changed(&state, &user, project).await;
+    field_changed(&state, &user, scope).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

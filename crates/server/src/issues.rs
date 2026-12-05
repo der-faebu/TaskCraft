@@ -1040,7 +1040,7 @@ pub async fn apply(
                 for (fid, val) in obj {
                     let fid_uuid: Uuid = fid.parse().map_err(|_| ApiError::bad("custom field ids must be ids"))?;
                     let def: Option<(String, String, Value)> =
-                        sqlx::query_as("SELECT name, kind, options FROM custom_fields WHERE id = $1 AND project_id = $2")
+                        sqlx::query_as("SELECT name, kind, options FROM project_fields WHERE id = $1 AND project_id = $2")
                             .bind(fid_uuid)
                             .bind(project)
                             .fetch_optional(&mut **tx)

@@ -475,7 +475,7 @@ async fn form_project(state: &AppState, path: &str) -> ApiResult<(FormProject, p
 async fn form_fields(state: &AppState, project: Uuid, form: &portal::Form) -> ApiResult<Vec<(Uuid, String, String, Value, Option<String>, bool)>> {
     let ids: Vec<Uuid> = form.custom.iter().map(|f| f.id).collect();
     let rows: Vec<(Uuid, String, String, Value, Option<String>)> =
-        sqlx::query_as("SELECT id, name, kind, options, description FROM custom_fields WHERE project_id = $1 AND id = ANY($2) AND kind <> 'user'")
+        sqlx::query_as("SELECT id, name, kind, options, description FROM project_fields WHERE project_id = $1 AND id = ANY($2) AND kind <> 'user'")
             .bind(project)
             .bind(&ids)
             .fetch_all(&state.db)
@@ -790,7 +790,8 @@ pub async fn put_settings(
         seen_types.push(*t);
         new
     });
-    let fields: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM custom_fields WHERE project_id = $1 AND kind <> 'user'").bind(p.id).fetch_all(&state.db).await?;
+    let fields: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM project_fields WHERE project_id = $1 AND kind <> 'user'").bind(p.id).fetch_all(&state.db).await?;
     if s.form.custom.iter().any(|f| !fields.contains(&f.id)) {
         return Err(ApiError::bad("forms show this project's own fields, except people fields"));
     }

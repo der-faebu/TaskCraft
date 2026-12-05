@@ -346,7 +346,12 @@ impl<'a> Run<'a> {
                 (same.len() == 1).then(|| same[0])
             };
             let found = known.get(k).map(|id| (*id, existing.iter().find(|u| u.0 == *id).map(|u| u.1.clone()).unwrap_or_else(|| name.clone())));
-            let found = found.or_else(|| by_email.or_else(by_name).map(|u| (u.0, u.1.clone())));
+            // a TaskCraft export names people by their id: in the workspace it came from, they're still there
+            let by_id = || {
+                let id: Uuid = k.parse().ok().filter(|_| self.m.source == super::taskcraft::SOURCE)?;
+                existing.iter().find(|u| u.0 == id)
+            };
+            let found = found.or_else(|| by_id().or(by_email).or_else(by_name).map(|u| (u.0, u.1.clone())));
             let person = match found {
                 Some(p) => {
                     *self.people_counts.entry("matched".into()).or_default() += 1;
@@ -496,6 +501,12 @@ impl<'a> Run<'a> {
         .bind(self.user.id)
         .bind({
             let mut settings = json!({"estimation": estimation, "workflow": "free", "template": template, "importedFrom": self.m.source});
+            // a TaskCraft export's own estimation and workflow
+            for (k, allowed) in [("estimation", &["points", "hours"][..]), ("workflow", &["free", "restricted"][..])] {
+                if let Some(v) = src.settings.as_ref().and_then(|s| s[k].as_str()).filter(|v| allowed.contains(v)) {
+                    settings[k] = json!(v);
+                }
+            }
             // the source's own resolutions (Done, Won't Do, …) become the project's list
             if !self.m.resolutions.is_empty() {
                 settings["resolutions"] = json!(self.m.resolutions);
@@ -528,6 +539,16 @@ impl<'a> Run<'a> {
         // statuses: of the issues and of their history (deleted statuses by the name history gives)
         let mut wanted: Vec<(String, Option<String>)> = Vec::new();
         let mut seen = HashSet::new();
+        // the source's whole workflow, in its order
+        if self.m.whole_config {
+            let mut all: Vec<(&String, &model::Status)> = self.m.statuses.iter().collect();
+            all.sort_by(|a, b| by_position(a.1.position, b.1.position).then_with(|| a.0.cmp(b.0)));
+            for (sid, _) in all {
+                if seen.insert(sid.clone()) {
+                    wanted.push((sid.clone(), None));
+                }
+            }
+        }
         for i in issues {
             if seen.insert(i.status.clone()) {
                 wanted.push((i.status.clone(), None));
@@ -586,6 +607,12 @@ impl<'a> Run<'a> {
         let mut type_ids: Vec<&str> = issues.iter().map(|i| i.type_id.as_str()).collect();
         type_ids.sort();
         type_ids.dedup();
+        if self.m.whole_config {
+            let mut all: Vec<(&String, &model::IssueType)> = self.m.types.iter().collect();
+            all.sort_by(|a, b| by_position(a.1.position, b.1.position).then_with(|| a.0.cmp(b.0)));
+            let rest: Vec<&str> = type_ids.into_iter().filter(|t| !self.m.types.contains_key(*t)).collect();
+            type_ids = all.into_iter().map(|(id, _)| id.as_str()).chain(rest).collect();
+        }
         for tid in type_ids {
             let (name, level) = self.m.types.get(tid).map(|t| (t.name.clone(), t.level)).unwrap_or_else(|| (format!("Type {tid}"), 0));
             let found = p
@@ -600,6 +627,9 @@ impl<'a> Run<'a> {
                 None => {
                     let id = new_id();
                     let (icon, color) = type_look(&name, level);
+                    let src = self.m.types.get(tid);
+                    let icon = src.and_then(|t| t.icon.as_deref()).unwrap_or(icon);
+                    let color = src.and_then(|t| t.color.as_deref()).unwrap_or(color);
                     sqlx::query(
                         "INSERT INTO issue_types (id, project_id, name, icon, color, level, position)
                          VALUES ($1, $2, $3, $4, $5, $6, (SELECT COALESCE(max(position), 0) + 1 FROM issue_types WHERE project_id = $2))",
@@ -702,6 +732,13 @@ impl<'a> Run<'a> {
                 used.push(id.to_string());
             }
         };
+        if self.m.whole_config {
+            let mut all: Vec<(&String, &model::Sprint)> = self.m.sprints.iter().collect();
+            all.sort_by(|a, b| a.1.sequence.total_cmp(&b.1.sequence).then_with(|| a.0.cmp(b.0)));
+            for (sid, _) in all {
+                use_sprint(sid, &mut used);
+            }
+        }
         for i in issues {
             for s in &i.sprints {
                 use_sprint(s, &mut used);
@@ -781,7 +818,79 @@ impl<'a> Run<'a> {
                 no_details,
             );
         }
-        self.prepare_fields(tx, p, issues).await
+        self.prepare_fields(tx, p, issues).await?;
+        if self.m.whole_config && p.report.created {
+            self.adopt_config(tx, p).await?;
+        }
+        Ok(())
+    }
+
+    /// A project the import created from a whole configuration has the source's workflow,
+    /// types, fields and sprints in the source's order — not the template's — and a board
+    /// with a column per status.
+    async fn adopt_config(&mut self, tx: &mut Tx, p: &mut Proj<'a>) -> anyhow::Result<()> {
+        let statuses: Vec<Uuid> = p.statuses.values().map(|s| s.0).collect();
+        if !statuses.is_empty() {
+            for (sid, (id, ..)) in &p.statuses {
+                let Some(s) = self.m.statuses.get(sid) else { continue };
+                sqlx::query("UPDATE statuses SET position = COALESCE($2, position), color = COALESCE($3, color) WHERE id = $1")
+                    .bind(id)
+                    .bind(s.position)
+                    .bind(&s.color)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+            sqlx::query("DELETE FROM statuses WHERE project_id = $1 AND id <> ALL($2)").bind(p.id).bind(&statuses).execute(&mut **tx).await?;
+            p.lookup.statuses.retain(|s| statuses.contains(&s.0));
+            let moves: Vec<(Uuid, Uuid)> =
+                self.m.transitions.iter().filter_map(|(a, b)| Some((p.statuses.get(a)?.0, p.statuses.get(b)?.0))).filter(|(a, b)| a != b).collect();
+            if !moves.is_empty() {
+                sqlx::query("DELETE FROM transitions WHERE project_id = $1").bind(p.id).execute(&mut **tx).await?;
+                let (from, to): (Vec<Uuid>, Vec<Uuid>) = moves.into_iter().unzip();
+                sqlx::query(
+                    "INSERT INTO transitions (project_id, from_status_id, to_status_id) SELECT $1, f, t FROM unnest($2::uuid[], $3::uuid[]) AS m(f, t) ON CONFLICT DO NOTHING",
+                )
+                .bind(p.id)
+                .bind(&from)
+                .bind(&to)
+                .execute(&mut **tx)
+                .await?;
+            }
+        }
+        let types: Vec<Uuid> = p.types.values().map(|t| t.0).collect();
+        if !types.is_empty() {
+            for (tid, (id, ..)) in &p.types {
+                if let Some(position) = self.m.types.get(tid).and_then(|t| t.position) {
+                    sqlx::query("UPDATE issue_types SET position = $2 WHERE id = $1").bind(id).bind(position).execute(&mut **tx).await?;
+                }
+            }
+            sqlx::query("DELETE FROM issue_types WHERE project_id = $1 AND id <> ALL($2)").bind(p.id).bind(&types).execute(&mut **tx).await?;
+            p.lookup.types.retain(|t| types.contains(&t.0));
+        }
+        let fields: Vec<Uuid> = p.fields.values().map(|f| f.0).collect();
+        for (fid, (id, ..)) in &p.fields {
+            if let Some(position) = self.m.fields.get(fid).and_then(|f| f.position) {
+                sqlx::query("UPDATE custom_fields SET position = $2 WHERE id = $1 AND project_id = $3")
+                    .bind(id)
+                    .bind(position)
+                    .bind(p.id)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+        }
+        sqlx::query("DELETE FROM custom_fields WHERE project_id = $1 AND id <> ALL($2)").bind(p.id).bind(&fields).execute(&mut **tx).await?;
+        let sprints: Vec<Uuid> = p.sprints.values().map(|s| s.0).collect();
+        sqlx::query("DELETE FROM sprints WHERE project_id = $1 AND id <> ALL($2)").bind(p.id).bind(&sprints).execute(&mut **tx).await?;
+        // the template's board shows the template's statuses: one column per status instead
+        let order: Vec<(Uuid, String, String)> =
+            sqlx::query_as("SELECT id, name, category FROM statuses WHERE project_id = $1 ORDER BY position").bind(p.id).fetch_all(&mut **tx).await?;
+        let columns: Vec<Value> = order.iter().map(|(id, name, _)| json!({"id": new_id(), "name": name, "statusIds": [id], "wipLimit": null})).collect();
+        sqlx::query("UPDATE boards SET config = jsonb_set(config, '{columns}', $2) WHERE project_id = $1")
+            .bind(p.id)
+            .bind(json!(columns))
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
     }
 
     /// Custom fields the issues have values for: found by name, else created; options of
@@ -789,6 +898,11 @@ impl<'a> Run<'a> {
     async fn prepare_fields(&mut self, tx: &mut Tx, p: &mut Proj<'a>, issues: &[&'a Issue]) -> anyhow::Result<()> {
         let mut used: Vec<&str> = Vec::new();
         let mut labels: HashMap<&str, Vec<&str>> = HashMap::new();
+        if self.m.whole_config {
+            let mut all: Vec<(&String, &model::CustomField)> = self.m.fields.iter().collect();
+            all.sort_by(|a, b| by_position(a.1.position, b.1.position).then_with(|| a.0.cmp(b.0)));
+            used.extend(all.into_iter().map(|(id, _)| id.as_str()));
+        }
         for i in issues {
             for (f, vals) in &i.custom {
                 if !used.contains(&f.as_str()) {
@@ -807,7 +921,7 @@ impl<'a> Run<'a> {
                 name = format!("{name} (imported)");
             }
             let found: Option<(Uuid, String, Value)> =
-                sqlx::query_as("SELECT id, kind, options FROM custom_fields WHERE project_id = $1 AND lower(name) = lower($2)")
+                sqlx::query_as("SELECT id, kind, options FROM project_fields WHERE project_id = $1 AND lower(name) = lower($2)")
                     .bind(p.id)
                     .bind(&name)
                     .fetch_optional(&mut **tx)
@@ -1696,6 +1810,11 @@ struct Current {
     resolved: Option<DateTime<Utc>>,
     /// it has an original estimate (remaining estimates are no estimate changes then)
     original: bool,
+}
+
+/// Things with a place first, in its order.
+fn by_position(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    a.unwrap_or(f64::MAX).total_cmp(&b.unwrap_or(f64::MAX))
 }
 
 fn clean_title(t: &str, n: i32) -> String {

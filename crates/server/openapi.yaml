@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: TaskCraft API
-  version: 0.1.0
+  version: 0.2.0
   summary: Self-hosted issue and project management
   description: "Everything the TaskCraft web app does, as a REST API with JSON bodies.\n\n## Base paths\n\n`/api/v1` is the\
     \ versioned base path for integrations; the web app calls the same API under `/api`. The paths in this\ndocument are relative\
@@ -6819,6 +6819,66 @@ paths:
           $ref: '#/components/responses/NotFound'
       security:
       - session: []
+  /projects/{key}/clone:
+    post:
+      tags:
+      - Projects
+      summary: Clone a project
+      operationId: cloneProject
+      description: 'Project admins. A new project with this one''s configuration: description, workflow (statuses in their
+        order, allowed moves), issue types, custom fields with their choices, resolutions, components, releases, sprints,
+        icon, colour and settings such as estimation and the default assignee. With `issues` its issues come along too — with
+        their history, comments, time logs, files, watchers, links between them, sub-tasks and tests — as new issues of the
+        copy (the originals keep their keys). The caller becomes the copy''s admin.'
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: project key (former keys keep working) or project id
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: the new project's key
+                name:
+                  type: string
+                issues:
+                  type: boolean
+                  description: copy the issues too (default false)
+              required:
+              - key
+              - name
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  key:
+                    type: string
+                  issues:
+                    type: integer
+                    description: how many issues were copied
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /projects/{key}/statuses:
     post:
       tags:
@@ -7677,9 +7737,10 @@ paths:
     post:
       tags:
       - Project configuration
-      summary: Add a custom field (project admins)
+      summary: Add a custom field (project admins), or one of all projects (workspace admins)
       operationId: createCustomField
-      description: The name can't be a built-in TQL field; in queries custom fields are used by name.
+      description: The name can't be a built-in TQL field, nor one the project or the workspace's shared fields already use;
+        in queries custom fields are used by name. With `shared` the field belongs to every project of the workspace.
       parameters:
       - name: key
         in: path
@@ -7714,6 +7775,9 @@ paths:
                   description: choices of select / multiselect fields (each needs a label)
                 description:
                   type: string
+                shared:
+                  type: boolean
+                  description: a field of all projects of the workspace (workspace admins only)
               required:
               - name
               - kind
@@ -7788,7 +7852,7 @@ paths:
     delete:
       tags:
       - Project configuration
-      summary: Delete a custom field and its values (project admins)
+      summary: Delete a custom field and its values (project admins; workspace admins for a field of all projects)
       operationId: deleteCustomField
       parameters:
       - name: id
@@ -7801,6 +7865,44 @@ paths:
       responses:
         '204':
           description: Done (no content)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /fields/{id}/share:
+    post:
+      tags:
+      - Project configuration
+      summary: Make a project's custom field one of all projects (workspace admins)
+      operationId: shareCustomField
+      description: 'Fields of the same name in other projects merge into it: their values move over (choices matched by label,
+        missing ones added), the issue types and status rules naming them follow, and they are removed. They must be of the
+        same kind.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: id
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  merged:
+                    type: integer
+                    description: how many other projects' fields were merged into it
+                required:
+                - merged
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -18763,6 +18865,10 @@ components:
           type:
           - string
           - 'null'
+        shared:
+          type: boolean
+          description: a field of all projects of the workspace (workspace admins change it); values are keyed by its id in
+            every project
       required:
       - id
       - name

@@ -327,6 +327,8 @@ export interface CustomField {
   kind: 'text' | 'number' | 'select' | 'multiselect' | 'date' | 'user' | 'checkbox' | 'url'
   options: FieldOption[]
   description: string | null
+  /** a field of all projects of the workspace (workspace admins manage it) */
+  shared?: boolean
 }
 
 export interface Sprint {

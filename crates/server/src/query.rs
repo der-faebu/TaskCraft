@@ -88,7 +88,7 @@ pub async fn context_with(state: &AppState, workspace: Uuid, user: Uuid, visible
     let unknown: Vec<String> = taskcraft_tql::fields(q).into_iter().filter(|f| !is_builtin(f)).collect();
     if !unknown.is_empty() {
         let rows: Vec<(Uuid, String, String, Json)> =
-            sqlx::query_as("SELECT id, lower(name), kind, options FROM custom_fields WHERE project_id = ANY($1) AND lower(name) = ANY($2)")
+            sqlx::query_as("SELECT id, lower(name), kind, options FROM project_fields WHERE project_id = ANY($1) AND lower(name) = ANY($2)")
                 .bind(&visible)
                 .bind(&unknown)
                 .fetch_all(&state.db)

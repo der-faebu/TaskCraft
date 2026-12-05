@@ -144,10 +144,12 @@ pub async fn fetch(http: &Http, site: &Site, repos: &[String], progress: &Progre
     anyhow::ensure!(!repos.is_empty(), "name at least one repository (owner/repo)");
     let web_host = site.web.host_str().unwrap_or("github.com").to_string();
     let mut m = Model { origin: format!("github:{web_host}"), source: "github".into(), markup: Format::Markdown, ..Default::default() };
-    m.statuses.insert("open".into(), model::Status { name: "Open".into(), category: Some("todo".into()), by_category: true, exact: false });
-    m.statuses.insert("closed".into(), model::Status { name: "Closed".into(), category: Some("done".into()), by_category: true, exact: false });
-    m.types.insert("task".into(), model::IssueType { name: "Task".into(), level: 0 });
-    m.types.insert("bug".into(), model::IssueType { name: "Bug".into(), level: 0 });
+    m.statuses
+        .insert("open".into(), model::Status { name: "Open".into(), category: Some("todo".into()), by_category: true, exact: false, ..Default::default() });
+    m.statuses
+        .insert("closed".into(), model::Status { name: "Closed".into(), category: Some("done".into()), by_category: true, exact: false, ..Default::default() });
+    m.types.insert("task".into(), model::IssueType { name: "Task".into(), level: 0, ..Default::default() });
+    m.types.insert("bug".into(), model::IssueType { name: "Bug".into(), level: 0, ..Default::default() });
     if !http.has_auth() {
         m.notes.push(Warning::new(
             "no-token",
@@ -184,6 +186,7 @@ pub async fn fetch(http: &Http, site: &Site, repos: &[String], progress: &Progre
             template: None,
             parent: None,
             path: Some(full.clone()),
+            settings: None,
         });
         // milestones are releases
         let milestones = http.all_pages(http.url(&format!("repos/{full}/milestones?state=all&per_page=100"))?, 10_000).await?;
@@ -263,7 +266,7 @@ async fn read_issue(
         Some(name) => {
             let tid = format!("type:{}", name.to_lowercase());
             let level = if name.eq_ignore_ascii_case("epic") || name.eq_ignore_ascii_case("initiative") { 1 } else { 0 };
-            m.types.entry(tid.clone()).or_insert(model::IssueType { name, level });
+            m.types.entry(tid.clone()).or_insert(model::IssueType { name, level, ..Default::default() });
             tid
         }
         None if labels.iter().any(|l| {

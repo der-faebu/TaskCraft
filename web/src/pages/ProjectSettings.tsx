@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   SlidersHorizontal, Users, Workflow, Shapes, TextCursorInput, Kanban, Bot, Plug, Trash, Shield, GripVertical, Plus, Pencil, X, Check, ArrowRight,
   Archive, ArchiveArrowUp, TriangleExclamationPoint, Type, Hash, CircleDot, ListChecks, Calendar, User, SquareCheck, Link as LinkIcon, Puzzle, Search,
-  ExternalLink, BookOpen, Undo2, Info, Lock, LockOpen, Columns3, Funnel, ChevronDown, ChevronRight, FileStack, Timer, Upload, Mail, LifeBuoy, Download, Globe, Stamp,
+  ExternalLink, BookOpen, Undo2, Info, Lock, LockOpen, Columns3, Funnel, ChevronDown, ChevronRight, FileStack, Timer, Upload, Mail, LifeBuoy, Download, Globe, Stamp, Copy,
 } from 'lucide-react'
 import {
   api, ago, dateTime, PRIORITIES, PROJECT_ACTIONS, TYPE_FIELDS, type ProjectAction, type Category, type CustomField, type FieldOption, type IssueType, type Named, type Priority, type Project, type Role,
@@ -26,6 +26,7 @@ import { ImportSection } from '../components/ImportSettings'
 import GitSettings from './GitSettings'
 import MailInSettings from './MailInSettings'
 import PortalSettings from './PortalSettings'
+import { suggestKey } from './Projects'
 import './ProjectSettings.css'
 
 // ---- local types (server shapes) ----
@@ -606,6 +607,7 @@ function DetailsSection() {
   const [err, setErr] = useState('')
   const [confirmKey, setConfirmKey] = useState(false)
   const [archiving, setArchiving] = useState(false)
+  const [cloning, setCloning] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
   const dirty = JSON.stringify(f) !== JSON.stringify(base)
@@ -761,8 +763,17 @@ function DetailsSection() {
         />
       </Section>
 
-      <Section title={t('Export, archive or delete')}>
+      <Section title={t('Clone, export, archive or delete')}>
         <div className="ps-danger">
+          <div className="ps-danger-row">
+            <div>
+              <div className="ps-strong">{t('Clone project')}</div>
+              <div className="faint small">
+                {t('A new project with this one’s workflow, issue types, fields, components, releases, sprints and settings — with or without its issues.')}
+              </div>
+            </div>
+            <button className="btn" onClick={() => setCloning(true)}><Copy size={15} /> {t('Clone')}</button>
+          </div>
           <div className="ps-danger-row">
             <div>
               <div className="ps-strong">{t('Export project')}</div>
@@ -835,7 +846,75 @@ function DetailsSection() {
         />
       )}
       {deleting && <DeleteProjectDialog project={project} onClose={() => setDeleting(false)} />}
+      {cloning && <CloneProjectDialog project={project} onClose={() => setCloning(false)} />}
     </>
+  )
+}
+
+function CloneProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+  const [name, setName] = useState(t('Copy of {name}', { name: project.name }))
+  const [key, setKey] = useState('')
+  const [keyTouched, setKeyTouched] = useState(false)
+  const [issues, setIssues] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const finalKey = keyTouched ? key : suggestKey(name)
+  const keyValid = /^[A-Z][A-Z0-9]{1,9}$/.test(finalKey)
+  const submit = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api.post<{ key: string; issues: number }>(`/projects/${project.key}/clone`, { key: finalKey, name: name.trim(), issues })
+      qc.invalidateQueries({ queryKey: ['projects'] })
+      toast(issues ? t('{name} cloned with {n} issues', { name: project.name, n: r.issues }) : t('{name} cloned', { name: project.name }))
+      nav(`/projects/${r.key}`)
+    } catch (e) {
+      setErr(errText(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      title={t('Clone {name}', { name: project.name })}
+      onClose={onClose}
+      width={480}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>{t('Cancel')}</button>
+          <button className="btn btn-primary" disabled={!keyValid || !name.trim() || busy} onClick={submit}>{busy ? t('Cloning…') : t('Clone project')}</button>
+        </>
+      }
+    >
+      <div className="field">
+        <label htmlFor="ps-clone-name">{t('Name')}</label>
+        <input id="ps-clone-name" className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="ps-clone-key">{t('Key')}</label>
+        <input
+          id="ps-clone-key"
+          className="input ps-mono"
+          value={finalKey}
+          aria-invalid={!keyValid}
+          autoComplete="off"
+          onChange={(e) => {
+            setKeyTouched(true)
+            setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))
+          }}
+        />
+        <span className="field-hint">{keyValid ? t('Issue keys look like {key}-1.', { key: finalKey }) : t('2–10 letters or digits, starting with a letter')}</span>
+      </div>
+      <p className="faint small">
+        {t('Comes along: the description, the workflow with its statuses and allowed moves, issue types, custom fields with their choices, resolutions, components, releases, sprints, icon, colour and settings such as estimation. You become the new project’s admin.')}
+      </p>
+      <label className="row small">
+        <input type="checkbox" checked={issues} onChange={(e) => setIssues(e.target.checked)} /> {t('Copy the issues too — with their history, comments, time logs, files, links, sub-tasks and tests')}
+      </label>
+      {err && <p className="error-text" role="alert">{err}</p>}
+    </Modal>
   )
 }
 
@@ -1864,57 +1943,102 @@ const kindMeta = (k: CustomField['kind']) => FIELD_KINDS.find((x) => x.id === k)
 
 function FieldsSection() {
   const { project, run, patch } = useSettings()
-  const [editing, setEditing] = useState<CustomField | 'new' | null>(null)
+  const me = useMe().data
+  const wsAdmin = me?.user?.role === 'owner' || me?.user?.role === 'admin'
+  const [editing, setEditing] = useState<{ field: CustomField | null; shared: boolean } | null>(null)
   const [deleting, setDeleting] = useState<CustomField | null>(null)
+  const [sharing, setSharing] = useState<CustomField | null>(null)
+  const shared = project.fields.filter((f) => f.shared)
+  const own = project.fields.filter((f) => !f.shared)
   const reorder = (ids: string[]) => {
-    patch((p) => ({ ...p, fields: ids.map((id) => p.fields.find((x) => x.id === id)!).filter(Boolean) }))
+    patch((p) => ({ ...p, fields: [...p.fields.filter((f) => f.shared), ...ids.map((id) => p.fields.find((x) => x.id === id)!).filter(Boolean)] }))
     run(() => api.put(`/projects/${project.key}/order/fields`, { ids }))
+  }
+  const row = (f: CustomField, grip: ReactNode, editable: boolean) => {
+    const K = kindMeta(f.kind)
+    return (
+      <div className="ps-row">
+        {grip}
+        <span className="ps-kind-icon" title={K.label()}><K.icon size={15} aria-hidden /></span>
+        <button className="ps-row-main ps-link-btn" disabled={!editable} onClick={() => setEditing({ field: f, shared: !!f.shared })}>
+          <span className="ps-strong">{f.name}</span>
+          <span className="faint small">{K.label()}{f.description ? ` · ${f.description}` : ''}</span>
+        </button>
+        {(f.kind === 'select' || f.kind === 'multiselect') && (
+          <span className="ps-chips ps-hide-phone">
+            {f.options.slice(0, 4).map((o) => <OptionChip key={o.id} label={o.label} color={o.color} />)}
+            {f.options.length > 4 && <span className="faint small">+{f.options.length - 4}</span>}
+          </span>
+        )}
+        {!f.shared && wsAdmin && (
+          <button className="icon-btn" title={t('Share with all projects')} aria-label={t('Share {name} with all projects', { name: f.name })} onClick={() => setSharing(f)}><Globe size={15} /></button>
+        )}
+        {editable && (
+          <>
+            <button className="icon-btn" title={t('Edit')} aria-label={t('Edit {name}', { name: f.name })} onClick={() => setEditing({ field: f, shared: !!f.shared })}><Pencil size={15} /></button>
+            <button className="icon-btn" title={t('Delete')} aria-label={t('Delete {name}', { name: f.name })} onClick={() => setDeleting(f)}><Trash size={15} /></button>
+          </>
+        )}
+      </div>
+    )
   }
   return (
     <>
       <Section
         title={t('Custom fields')}
         description={t('Extra fields on every issue of this project. Search them in TQL by name, e.g. Severity = Critical.')}
-        actions={<button className="btn btn-primary" onClick={() => setEditing('new')}><Plus size={15} /> {t('Add field')}</button>}
+        actions={<button className="btn btn-primary" onClick={() => setEditing({ field: null, shared: false })}><Plus size={15} /> {t('Add field')}</button>}
       >
-        {project.fields.length === 0 ? (
+        {own.length === 0 ? (
           <Empty icon={<TextCursorInput size={30} />} title={t('No custom fields')}>{t('Add fields like Severity, Environment or Budget.')}</Empty>
         ) : (
-          <Sortable items={project.fields} onReorder={reorder} className="ps-list">
-            {(f, grip) => {
-              const K = kindMeta(f.kind)
-              return (
-                <div className="ps-row">
-                  {grip}
-                  <span className="ps-kind-icon" title={K.label()}><K.icon size={15} aria-hidden /></span>
-                  <button className="ps-row-main ps-link-btn" onClick={() => setEditing(f)}>
-                    <span className="ps-strong">{f.name}</span>
-                    <span className="faint small">{K.label()}{f.description ? ` · ${f.description}` : ''}</span>
-                  </button>
-                  {(f.kind === 'select' || f.kind === 'multiselect') && (
-                    <span className="ps-chips ps-hide-phone">
-                      {f.options.slice(0, 4).map((o) => <OptionChip key={o.id} label={o.label} color={o.color} />)}
-                      {f.options.length > 4 && <span className="faint small">+{f.options.length - 4}</span>}
-                    </span>
-                  )}
-                  <button className="icon-btn" title={t('Edit')} aria-label={t('Edit {name}', { name: f.name })} onClick={() => setEditing(f)}><Pencil size={15} /></button>
-                  <button className="icon-btn" title={t('Delete')} aria-label={t('Delete {name}', { name: f.name })} onClick={() => setDeleting(f)}><Trash size={15} /></button>
-                </div>
-              )
-            }}
+          <Sortable items={own} onReorder={reorder} className="ps-list">
+            {(f, grip) => row(f, grip, true)}
           </Sortable>
         )}
       </Section>
+      {(shared.length > 0 || wsAdmin) && (
+        <Section
+          title={t('Fields of all projects')}
+          description={
+            wsAdmin
+              ? t('Fields every project of the workspace has, with the same options, so searches, filters, dashboards and exports work across projects. Only workspace admins change them.')
+              : t('Fields every project of the workspace has. Only workspace admins change them.')
+          }
+          actions={wsAdmin && <button className="btn" onClick={() => setEditing({ field: null, shared: true })}><Plus size={15} /> {t('Add field for all projects')}</button>}
+        >
+          {shared.length === 0 ? (
+            <p className="faint small">{t('None yet. Add one here, or share a field of this project with all projects.')}</p>
+          ) : (
+            <div className="ps-list">
+              {shared.map((f) => <div key={f.id}>{row(f, <span className="ps-grip" aria-hidden><Globe size={14} className="faint" /></span>, wsAdmin)}</div>)}
+            </div>
+          )}
+        </Section>
+      )}
       <ComponentsEditor />
-      {editing && <FieldDialog field={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing && <FieldDialog field={editing.field} shared={editing.shared} onClose={() => setEditing(null)} />}
       {deleting && (
         <Confirm
           title={t('Delete field {name}?', { name: deleting.name })}
-          body={<p>{t('Its values are removed from every issue. This can’t be undone.')}</p>}
+          body={<p>{deleting.shared ? t('It is removed from all projects, and its values from every issue. This can’t be undone.') : t('Its values are removed from every issue. This can’t be undone.')}</p>}
           confirmLabel={t('Delete field')}
           danger
           onConfirm={() => run(() => api.del(`/fields/${deleting.id}`), t('Field {name} deleted', { name: deleting.name })).then(() => undefined)}
           onClose={() => setDeleting(null)}
+        />
+      )}
+      {sharing && (
+        <Confirm
+          title={t('Share {name} with all projects?', { name: sharing.name })}
+          body={
+            <p>
+              {t('Every project of the workspace gets this field, and only workspace admins change it afterwards. Fields called {name} in other projects are merged into it: their values move over (options matched by label, missing ones added) and they are removed.', { name: sharing.name })}
+            </p>
+          }
+          confirmLabel={t('Share with all projects')}
+          onConfirm={() => run(() => api.post(`/fields/${sharing.id}/share`, {}), t('{name} is now a field of all projects', { name: sharing.name })).then(() => undefined)}
+          onClose={() => setSharing(null)}
         />
       )}
     </>
@@ -1923,7 +2047,7 @@ function FieldsSection() {
 
 type DraftOption = FieldOption & { k: string }
 
-function FieldDialog({ field, onClose }: { field: CustomField | null; onClose: () => void }) {
+function FieldDialog({ field, shared = false, onClose }: { field: CustomField | null; shared?: boolean; onClose: () => void }) {
   const { project, refresh } = useSettings()
   const toast = useToast()
   const [name, setName] = useState(field?.name ?? '')
@@ -1947,7 +2071,7 @@ function FieldDialog({ field, onClose }: { field: CustomField | null; onClose: (
     const opts = withOptions ? options.filter((o) => o.label.trim()).map((o) => ({ id: o.id || optionId(), label: o.label.trim(), color: o.color ?? null })) : []
     try {
       if (field) await api.patch(`/fields/${field.id}`, { name: name.trim(), description: description.trim() || null, ...(withOptions ? { options: opts } : {}) })
-      else await api.post(`/projects/${project.key}/fields`, { name: name.trim(), kind, description: description.trim() || null, options: opts })
+      else await api.post(`/projects/${project.key}/fields`, { name: name.trim(), kind, description: description.trim() || null, options: opts, shared })
       refresh()
       toast(field ? t('Field saved') : t('Field {name} added', { name: name.trim() }))
       onClose()
@@ -1960,7 +2084,7 @@ function FieldDialog({ field, onClose }: { field: CustomField | null; onClose: (
   const removed = field ? field.options.filter((o) => !options.some((x) => x.id === o.id)) : []
   return (
     <Modal
-      title={field ? t('Edit field') : t('New custom field')}
+      title={field ? (shared ? t('Edit field of all projects') : t('Edit field')) : shared ? t('New field for all projects') : t('New custom field')}
       onClose={onClose}
       width={560}
       footer={

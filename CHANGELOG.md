@@ -6,6 +6,34 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
 
 ## [Unreleased]
 
+- **Clone a project**: project admins make a new project from an existing one (*Project
+  settings → Clone project*) with its description, workflow (statuses in their order, allowed
+  moves), issue types, custom fields with their choices, resolutions, components, releases,
+  sprints, icon, colour and settings such as estimation — and, when asked, its issues with their
+  history, comments, time logs, files, links, sub-tasks and tests (the copies get keys of their
+  own). REST `POST /projects/{key}/clone`. (#19)
+- **Project exports carry the whole configuration**: importing an export brings all of the
+  project's statuses (with their order and colours), allowed moves, issue types, custom fields,
+  sprints, estimation and workflow mode — also those no issue uses, so an export without issues
+  no longer ends up with the template's workflow. A project the import creates takes them
+  instead of the template's. An export imported into the workspace it came from finds its
+  people by their account. (#19)
+
+## [0.2.0] - 2026-12-04
+
+- **Custom fields of all projects**: workspace admins add custom fields every project of the
+  workspace has (in any project's *Fields & components*), next to each project's own. A
+  project's field can be **shared with all projects**: fields of the same name in other projects
+  merge into it — their values come along, choices matched by label (missing ones added), and
+  the issue types, status rules and service desk forms naming them follow. Values stay on an issue when it moves to
+  another project. REST `POST /projects/{key}/fields` with `shared`, `POST /fields/{id}/share`.
+  (#16)
+- **Exports with custom fields**: CSV and Excel exports of lists and filters get a column per
+  custom field (one per name across projects), with choices, people and checkboxes as text and
+  numbers as numbers. (#17)
+- The list no longer breaks when a column without sorting is added while no sort is chosen.
+  (#15, #18)
+
 - **Test management**: projects get **test cases** (`WEB-T12`) with preconditions, numbered
   steps and an expected result each — or a Given / When / Then scenario —, a priority, labels
   and folders. Cases are **versioned**; a run records the version it executed. A case **covers**
@@ -127,6 +155,9 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
   or any model behind an OpenAI-compatible API — also one running in your own network; similar
   issues while typing a new one (no AI needed).
 - Checklist boxes in texts are 24 px targets.
+- Webhooks, extensions' HTTP calls and Git server calls try every address of a host (all of
+  them checked) instead of only the first: a host whose first address doesn't answer — such as
+  `localhost` resolving to `::1` first while the service listens on IPv4 — no longer fails.
 
 ## [0.1.0] - 2026-11-13
 
