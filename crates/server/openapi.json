@@ -10101,6 +10101,91 @@
     ]
    }
   },
+  "/projects/{key}/clone": {
+   "post": {
+    "tags": [
+     "Projects"
+    ],
+    "summary": "Clone a project",
+    "operationId": "cloneProject",
+    "description": "Project admins. A new project with this one's configuration: description, workflow (statuses in their order, allowed moves), issue types, custom fields with their choices, resolutions, components, releases, sprints, icon, colour and settings such as estimation and the default assignee. With `issues` its issues come along too — with their history, comments, time logs, files, watchers, links between them, sub-tasks and tests — as new issues of the copy (the originals keep their keys). The caller becomes the copy's admin.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "description": "project key (former keys keep working) or project id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "key": {
+          "type": "string",
+          "description": "the new project's key"
+         },
+         "name": {
+          "type": "string"
+         },
+         "issues": {
+          "type": "boolean",
+          "description": "copy the issues too (default false)"
+         }
+        },
+        "required": [
+         "key",
+         "name"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string",
+           "format": "uuid"
+          },
+          "key": {
+           "type": "string"
+          },
+          "issues": {
+           "type": "integer",
+           "description": "how many issues were copied"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
   "/projects/{key}/statuses": {
    "post": {
     "tags": [

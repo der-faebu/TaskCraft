@@ -6,6 +6,19 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org/);
 
 ## [Unreleased]
 
+- **Clone a project**: project admins make a new project from an existing one (*Project
+  settings → Clone project*) with its description, workflow (statuses in their order, allowed
+  moves), issue types, custom fields with their choices, resolutions, components, releases,
+  sprints, icon, colour and settings such as estimation — and, when asked, its issues with their
+  history, comments, time logs, files, links, sub-tasks and tests (the copies get keys of their
+  own). REST `POST /projects/{key}/clone`. (#19)
+- **Project exports carry the whole configuration**: importing an export brings all of the
+  project's statuses (with their order and colours), allowed moves, issue types, custom fields,
+  sprints, estimation and workflow mode — also those no issue uses, so an export without issues
+  no longer ends up with the template's workflow. A project the import creates takes them
+  instead of the template's. An export imported into the workspace it came from finds its
+  people by their account. (#19)
+
 ## [0.2.0] - 2026-12-04
 
 - **Custom fields of all projects**: workspace admins add custom fields every project of the

@@ -1253,7 +1253,6 @@
   "Export": "Exporter",
   "Export CSV": "Exporter en CSV",
   "Export project": "Exporter le projet",
-  "Export, archive or delete": "Exporter, archiver ou supprimer",
   "Extension action": "Action d’extension",
   "Extensions": "Extensions",
   "Extensions are small sandboxed scripts for what’s special about your organization: custom actions for automation rules, handlers for issue events, scheduled jobs and API routes of their own. Each one can do only what its manifest asks for: read or change issues as the person it runs as, call the hosts named, keep a little state, use the secrets you give it.": "Les extensions sont de petits scripts isolés pour ce qui est propre à votre organisation : actions personnalisées pour les règles d’automatisation, réactions aux événements des tickets, tâches planifiées et routes d’API. Chacune ne peut faire que ce que son manifeste demande : lire ou modifier des tickets au nom de la personne choisie, appeler les hôtes indiqués, garder un peu d’état, utiliser les secrets que vous lui confiez.",
@@ -3429,5 +3428,16 @@
   "None yet. Add one here, or share a field of this project with all projects.": "Aucun pour l’instant. Ajoutez-en un ici, ou partagez un champ de ce projet avec tous les projets.",
   "Share {name} with all projects": "Partager {name} avec tous les projets",
   "Share {name} with all projects?": "Partager {name} avec tous les projets ?",
-  "Share with all projects": "Partager avec tous les projets"
+  "Share with all projects": "Partager avec tous les projets",
+  "Clone, export, archive or delete": "Cloner, exporter, archiver ou supprimer",
+  "{name} cloned": "{name} cloné",
+  "{name} cloned with {n} issues": "{name} cloné avec {n} tickets",
+  "A new project with this one’s workflow, issue types, fields, components, releases, sprints and settings — with or without its issues.": "Un nouveau projet avec le workflow, les types de tickets, les champs, les composants, les versions, les sprints et les paramètres de celui-ci — avec ou sans ses tickets.",
+  "Clone {name}": "Cloner {name}",
+  "Clone project": "Cloner le projet",
+  "Cloning…": "Clonage…",
+  "Comes along: the description, the workflow with its statuses and allowed moves, issue types, custom fields with their choices, resolutions, components, releases, sprints, icon, colour and settings such as estimation. You become the new project’s admin.": "Sont repris : la description, le workflow avec ses statuts et transitions autorisées, les types de tickets, les champs personnalisés avec leurs choix, les résolutions, les composants, les versions, les sprints, l’icône, la couleur et les paramètres comme l’estimation. Vous devenez admin du nouveau projet.",
+  "Copy of {name}": "Copie de {name}",
+  "Copy the issues too — with their history, comments, time logs, files, links, sub-tasks and tests": "Copier aussi les tickets — avec leur historique, commentaires, temps saisis, fichiers, liens, sous-tâches et tests",
+  "Issue keys look like {key}-1.": "Les clés des tickets ressemblent à {key}-1."
 }

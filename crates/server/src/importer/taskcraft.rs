@@ -10,9 +10,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path as FsPath, PathBuf};
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate, Utc};
 use object_store::ObjectStoreExt;
@@ -21,8 +22,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::model::{self, Attachment, BoxFuture, Change, Field, File as Download, Files, Format, Item, Model, Text, TooLarge};
+use crate::access::Role;
 use crate::app::{AppState, audit};
-use crate::auth::{SessionUser, require_admin};
+use crate::auth::{CurrentUser, SessionUser, require_admin};
 use crate::error::{ApiError, ApiResult};
 
 /// The entry that makes a zip a project export.
@@ -61,7 +63,14 @@ pub async fn model(state: &AppState, project: Uuid) -> anyhow::Result<(Model, Ve
     let (key, name, description, lead, kind, settings): P =
         sqlx::query_as("SELECT key, name, description, lead_id, kind, settings FROM projects WHERE id = $1").bind(project).fetch_one(db).await?;
     let former: Vec<String> = sqlx::query_scalar("SELECT key FROM project_key_aliases WHERE project_id = $1").bind(project).fetch_all(db).await?;
-    let mut m = Model { origin: format!("taskcraft:{project}"), source: SOURCE.into(), markup: Format::Doc, global_refs: false, ..Default::default() };
+    let mut m = Model {
+        origin: format!("taskcraft:{project}"),
+        source: SOURCE.into(),
+        markup: Format::Doc,
+        global_refs: false,
+        whole_config: true,
+        ..Default::default()
+    };
     let mut people: BTreeSet<Uuid> = BTreeSet::new();
     let mut person = |u: Option<Uuid>| -> Option<String> {
         let u = u?;
@@ -76,20 +85,40 @@ pub async fn model(state: &AppState, project: Uuid) -> anyhow::Result<(Model, Ve
         description: plain_text(description),
         lead: person(lead),
         former_keys: former,
-        template: Some(kind),
+        // the template it was made from (business projects are kanban projects of their own kind)
+        template: Some(settings["template"].as_str().filter(|t| matches!(*t, "scrum" | "kanban" | "tracker" | "business")).map(str::to_string).unwrap_or(kind)),
         parent: None,
         path: Some(key.clone()),
+        settings: Some(json!({"estimation": settings["estimation"], "workflow": settings["workflow"]})),
     });
     m.resolutions = settings["resolutions"].as_array().into_iter().flatten().filter_map(|r| r.as_str().map(str::to_string)).collect();
 
-    let statuses: Vec<(Uuid, String, String)> =
-        sqlx::query_as("SELECT id, name, category FROM statuses WHERE project_id = $1 ORDER BY position").bind(project).fetch_all(db).await?;
-    for (id, name, category) in &statuses {
-        m.statuses.insert(id.to_string(), model::Status { name: name.clone(), category: Some(category.clone()), by_category: false, exact: true });
+    let statuses: Vec<(Uuid, String, String, Option<String>, f64)> =
+        sqlx::query_as("SELECT id, name, category, color, position FROM statuses WHERE project_id = $1 ORDER BY position").bind(project).fetch_all(db).await?;
+    for (k, (id, name, category, color, _)) in statuses.iter().enumerate() {
+        m.statuses.insert(
+            id.to_string(),
+            model::Status {
+                name: name.clone(),
+                category: Some(category.clone()),
+                by_category: false,
+                exact: true,
+                position: Some(k as f64),
+                color: color.clone(),
+            },
+        );
     }
-    let types: Vec<(Uuid, String, i16)> = sqlx::query_as("SELECT id, name, level FROM issue_types WHERE project_id = $1").bind(project).fetch_all(db).await?;
-    for (id, name, level) in types {
-        m.types.insert(id.to_string(), model::IssueType { name, level });
+    m.transitions = sqlx::query_as::<_, (Uuid, Uuid)>("SELECT from_status_id, to_status_id FROM transitions WHERE project_id = $1")
+        .bind(project)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    let types: Vec<(Uuid, String, i16, String, String)> =
+        sqlx::query_as("SELECT id, name, level, icon, color FROM issue_types WHERE project_id = $1 ORDER BY position").bind(project).fetch_all(db).await?;
+    for (k, (id, name, level, icon, color)) in types.into_iter().enumerate() {
+        m.types.insert(id.to_string(), model::IssueType { name, level, position: Some(k as f64), icon: Some(icon), color: Some(color) });
     }
     for (p, name) in PRIORITIES.iter().enumerate() {
         m.priorities.insert(p.to_string(), model::Priority { name: name.to_string(), sequence: (4 - p) as f64 });
@@ -138,7 +167,7 @@ pub async fn model(state: &AppState, project: Uuid) -> anyhow::Result<(Model, Ve
     // select options by id → label
     let mut option_labels: HashMap<String, String> = HashMap::new();
     let mut field_kinds: HashMap<String, String> = HashMap::new();
-    for (id, name, kind, options) in &fields {
+    for (k, (id, name, kind, options)) in fields.iter().enumerate() {
         let mut labels = Vec::new();
         for o in options.as_array().into_iter().flatten() {
             if let (Some(oid), Some(label)) = (o["id"].as_str(), o["label"].as_str()) {
@@ -147,7 +176,7 @@ pub async fn model(state: &AppState, project: Uuid) -> anyhow::Result<(Model, Ve
             }
         }
         field_kinds.insert(id.to_string(), kind.clone());
-        m.fields.insert(id.to_string(), model::CustomField { name: name.clone(), kind: kind.clone(), options: labels });
+        m.fields.insert(id.to_string(), model::CustomField { name: name.clone(), kind: kind.clone(), options: labels, position: Some(k as f64) });
     }
 
     // the issues, in rank order (the rank travels as its place)
@@ -619,4 +648,142 @@ impl Files for Export {
         })();
         Box::pin(async move { Ok(got?.map(|data| Download { data, mime: None, name: None })) })
     }
+}
+
+/// The files of attachments in this TaskCraft's storage (attachment id → storage key): a clone
+/// copies them.
+struct Stored {
+    blobs: std::sync::Arc<dyn object_store::ObjectStore>,
+    keys: HashMap<String, String>,
+}
+
+impl Files for Stored {
+    fn has(&self, a: &Attachment) -> bool {
+        self.keys.contains_key(&a.id)
+    }
+
+    fn count(&self) -> u64 {
+        self.keys.len() as u64
+    }
+
+    fn size(&mut self, a: &Attachment) -> Option<u64> {
+        a.size
+    }
+
+    fn read<'a>(&'a mut self, a: &'a Attachment, max: u64) -> BoxFuture<'a, anyhow::Result<Option<Download>>> {
+        Box::pin(async move {
+            let Some(key) = self.keys.get(&a.id) else { return Ok(None) };
+            if a.size.is_some_and(|s| s > max) {
+                return Err(TooLarge.into());
+            }
+            let data = match self.blobs.get(&object_store::path::Path::from(key.as_str())).await {
+                Ok(got) => got.bytes().await?.to_vec(),
+                Err(object_store::Error::NotFound { .. }) => return Ok(None),
+                Err(e) => return Err(e.into()),
+            };
+            if data.len() as u64 > max {
+                return Err(TooLarge.into());
+            }
+            Ok(Some(Download { data, mime: a.mime.clone(), name: None }))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneProject {
+    key: String,
+    name: String,
+    /// copy the issues too — with their comments, history, time, files, links and tests
+    #[serde(default)]
+    issues: bool,
+}
+
+/// Settings of a project its clone takes over (not the ones naming its statuses, types or
+/// addresses of its own, like the portal or mail in).
+const CLONED_SETTINGS: [&str; 7] = ["estimation", "workflow", "defaultAssignee", "doneAfterDays", "defaultLanguage", "currency", "timeZone"];
+
+/// `POST /projects/{key}/clone`: a new project with this one's configuration — workflow, issue
+/// types, fields, resolutions, components, releases, sprints, settings — and, when asked, its
+/// issues (project admins).
+pub async fn clone_project(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(key): Path<String>,
+    Json(req): Json<CloneProject>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if user.is_guest() {
+        return Err(ApiError::Denied("guests can't create projects".into()));
+    }
+    let (p, _) = crate::routes::projects::by_key(&state, &user, &key, Role::Admin).await?;
+    let new_key = crate::routes::projects::valid_key(&req.key)?;
+    let name: String = req.name.trim().chars().take(200).collect();
+    if name.is_empty() {
+        return Err(ApiError::bad("a project needs a name"));
+    }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM projects WHERE workspace_id = $1 AND lower(key) = lower($2))
+             OR EXISTS (SELECT 1 FROM project_key_aliases WHERE workspace_id = $1 AND lower(key) = lower($2))",
+    )
+    .bind(user.workspace_id)
+    .bind(&new_key)
+    .fetch_one(&state.db)
+    .await?;
+    if taken {
+        return Err(ApiError::Conflict(format!("{new_key} is taken by another project (or was used by one before)")));
+    }
+    let (mut m, files) = model(&state, p.id).await.map_err(ApiError::Internal)?;
+    // its own origin: a second clone is a project of its own, not the first one found again
+    m.origin = format!("clone:{}:{}", p.id, crate::app::new_id().simple());
+    let src = &mut m.projects[0];
+    src.name = name;
+    src.suggested_key = new_key.clone();
+    src.former_keys.clear();
+    let source_key = src.key.to_uppercase();
+    if req.issues {
+        // the copies get keys of their own: the originals keep theirs
+        for i in &mut m.issues {
+            i.keys.clear();
+        }
+    } else {
+        m.issues.clear();
+        m.links.clear();
+        m.parents.clear();
+        m.tests = None;
+    }
+    let mut files = Stored { blobs: state.blobs.clone(), keys: if req.issues { files.into_iter().collect() } else { HashMap::new() } };
+    let opts = super::Options {
+        // everyone is here already (found by id); nobody new is made
+        people: super::People::Skip,
+        choices: [(source_key, super::Choice::New { key: new_key.clone() })].into_iter().collect(),
+        ..Default::default()
+    };
+    let report = super::engine::run(&state, &user, &mut files, &m, &opts, Default::default()).await.map_err(ApiError::Internal)?;
+    let id = report.projects.iter().find_map(|p| p.id).ok_or_else(|| ApiError::Internal(anyhow::anyhow!("the clone made no project")))?;
+    let mut settings: serde_json::Map<String, Value> = sqlx::query_scalar::<_, Value>("SELECT settings FROM projects WHERE id = $1")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    settings.remove("importedFrom");
+    settings.insert("clonedFrom".into(), json!(p.key));
+    for k in CLONED_SETTINGS {
+        if let Some(v) = p.settings.get(k).filter(|v| !v.is_null()) {
+            settings.insert(k.into(), v.clone());
+        }
+    }
+    sqlx::query(
+        "UPDATE projects n SET icon = o.icon, color = o.color, parent_id = o.parent_id, customer_id = o.customer_id, default_role = o.default_role, settings = $3
+           FROM projects o WHERE n.id = $1 AND o.id = $2",
+    )
+    .bind(id)
+    .bind(p.id)
+    .bind(Value::Object(settings))
+    .execute(&state.db)
+    .await?;
+    let issues = report.total("issues").imported;
+    audit(&state, user.workspace_id, Some(user.id), "project.cloned", Some(new_key.clone()), json!({"from": p.key, "issues": issues})).await;
+    Ok((StatusCode::CREATED, Json(json!({"id": id, "key": new_key, "issues": issues}))))
 }

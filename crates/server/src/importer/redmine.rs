@@ -181,7 +181,7 @@ pub async fn fetch(http: &Http, asked: &[String], markup: Option<Format>, progre
     };
     for t in get_list("trackers.json", "trackers").await? {
         if let (Some(i), Some(n)) = (id(&t["id"]), text(&t["name"])) {
-            m.types.insert(i, model::IssueType { name: n, level: 0 });
+            m.types.insert(i, model::IssueType { name: n, level: 0, ..Default::default() });
         }
     }
     let mut closed_status: HashSet<String> = HashSet::new();
@@ -199,7 +199,7 @@ pub async fn fetch(http: &Http, asked: &[String], markup: Option<Format>, progre
             } else {
                 guess
             };
-            m.statuses.insert(i, model::Status { name: n, category: Some(category.into()), by_category: false, exact: true });
+            m.statuses.insert(i, model::Status { name: n, category: Some(category.into()), by_category: false, exact: true, ..Default::default() });
         }
     }
     for (k, p) in get_list("enumerations/issue_priorities.json", "issue_priorities").await?.iter().enumerate() {
@@ -235,6 +235,7 @@ pub async fn fetch(http: &Http, asked: &[String], markup: Option<Format>, progre
             template: Some("tracker".into()),
             parent,
             path: Some(identifier.clone()),
+            settings: None,
         });
         set_progress(progress, "fetching", Some(&identifier), 0, 0);
         // versions (shared ones too) and categories
@@ -376,7 +377,7 @@ pub async fn fetch(http: &Http, asked: &[String], markup: Option<Format>, progre
                 (m.fields.get(&fid).map(|f| f.name.clone()).unwrap_or_else(|| format!("Field {fid}")), kind, vec![])
             }
         };
-        m.fields.insert(fid, CustomField { name, kind: kind.into(), options });
+        m.fields.insert(fid, CustomField { name, kind: kind.into(), options, ..Default::default() });
     }
     if guessed {
         m.notes.push(Warning::new(
@@ -476,11 +477,13 @@ fn read_issue(
         && let Some(n) = text(&it["status"]["name"])
     {
         let closed = it["status"]["is_closed"].as_bool() == Some(true);
-        m.statuses.insert(status.clone(), model::Status { name: n, category: closed.then(|| "done".into()), by_category: false, exact: true });
+        m.statuses
+            .insert(status.clone(), model::Status { name: n, category: closed.then(|| "done".into()), by_category: false, exact: true, ..Default::default() });
     }
     let type_id = id(&it["tracker"]["id"]).unwrap_or_else(|| "task".into());
     if !m.types.contains_key(&type_id) {
-        m.types.insert(type_id.clone(), model::IssueType { name: text(&it["tracker"]["name"]).unwrap_or_else(|| "Task".into()), level: 0 });
+        m.types
+            .insert(type_id.clone(), model::IssueType { name: text(&it["tracker"]["name"]).unwrap_or_else(|| "Task".into()), level: 0, ..Default::default() });
     }
     let author = people.key(&it["author"]);
     let assignee = people.key(&it["assigned_to"]);
@@ -633,7 +636,7 @@ fn read_issue(
         if !definitions.contains_key(&fid)
             && let Some(n) = text(&f["name"])
         {
-            m.fields.entry(fid.clone()).or_insert(CustomField { name: n, kind: "text".into(), options: vec![] });
+            m.fields.entry(fid.clone()).or_insert(CustomField { name: n, kind: "text".into(), options: vec![], ..Default::default() });
         }
         custom.push((fid, vals));
     }

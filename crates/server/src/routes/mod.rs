@@ -116,6 +116,7 @@ pub fn api() -> Router<AppState> {
         .route("/projects/{key}/sprints", get(boards::list_sprints).post(boards::create_sprint))
         .route("/projects/{key}/trash", get(issues::trash))
         .route("/projects/{key}/export", get(crate::importer::taskcraft::download))
+        .route("/projects/{key}/clone", post(crate::importer::taskcraft::clone_project))
         .route("/projects/{key}/shares", get(crate::share::list).post(crate::share::create))
         .route("/shares/{id}", patch(crate::share::update).delete(crate::share::delete))
         // shared pages (public: the address is the key)

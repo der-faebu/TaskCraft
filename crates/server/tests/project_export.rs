@@ -175,3 +175,107 @@ async fn a_project_moves_to_another_taskcraft() {
     let job = settle(&c, &a, job["id"].as_str().unwrap()).await;
     assert!(job["summary"]["warnings"].to_string().contains("export-from-here"), "{job}");
 }
+
+fn names(list: &Value) -> Vec<String> {
+    list.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// A project with a workflow, types and fields of its own (and none of its issues using them).
+async fn configured(c: &reqwest::Client, app: &TestApp) -> Value {
+    post(c, app.url("/projects"), json!({"key": "OPS", "name": "Operations", "template": "kanban"})).await;
+    post(c, app.url("/projects/OPS/statuses"), json!({"name": "Waiting for vendor", "category": "in_progress"})).await;
+    post(c, app.url("/projects/OPS/types"), json!({"name": "Incident", "level": 0})).await;
+    post(c, app.url("/projects/OPS/fields"), json!({"name": "Site", "kind": "select", "options": [{"label": "Zurich"}, {"label": "Bern"}]})).await;
+    post(c, app.url("/projects/OPS/versions"), json!({"name": "Q1"})).await;
+    post(c, app.url("/projects/OPS/components"), json!({"name": "Network"})).await;
+    let p = get(c, app.url("/projects/OPS")).await;
+    let todo = find(&p["statuses"], "name", "Backlog")["id"].clone();
+    let waiting = find(&p["statuses"], "name", "Waiting for vendor")["id"].clone();
+    let (st, body) = send(
+        c,
+        Method::PUT,
+        app.url("/projects/OPS/transitions"),
+        json!({"workflow": "restricted", "transitions": [{"from": todo, "to": waiting}, {"from": waiting, "to": todo}]}),
+    )
+    .await;
+    assert_eq!(st, 204, "{body}");
+    patch(c, app.url("/projects/OPS"), json!({"settings": {"estimation": "hours"}})).await;
+    post(c, app.url("/issues"), json!({"projectKey": "OPS", "title": "Router down"})).await;
+    post(c, app.url("/issues/OPS-1/comments"), json!({"markdown": "Called the vendor"})).await;
+    get(c, app.url("/projects/OPS")).await
+}
+
+fn same_config(a: &Value, b: &Value) {
+    assert_eq!(names(&a["statuses"]), names(&b["statuses"]), "the workflow in its order");
+    let mut ta = names(&a["types"]);
+    let mut tb = names(&b["types"]);
+    ta.sort();
+    tb.sort();
+    assert_eq!(ta, tb);
+    assert!(names(&b["fields"]).contains(&"Site".to_string()), "{}", b["fields"]);
+    let options: Vec<&str> = find(&b["fields"], "name", "Site")["options"].as_array().unwrap().iter().filter_map(|o| o["label"].as_str()).collect();
+    assert_eq!(options, ["Zurich", "Bern"]);
+    assert_eq!(b["transitions"].as_array().unwrap().len(), a["transitions"].as_array().unwrap().len(), "{}", b["transitions"]);
+    assert_eq!(b["settings"]["workflow"], "restricted");
+    assert_eq!(b["settings"]["estimation"], "hours");
+}
+
+#[tokio::test]
+async fn a_project_is_cloned_with_or_without_its_issues() {
+    let a = spawn().await;
+    let c = a.setup(false).await;
+    let ops = configured(&c, &a).await;
+
+    // only project admins clone
+    let (member, _) = a.user(&c, "Mia", "mia@example.com", "member").await;
+    let (st, _) = send(&member, Method::POST, a.url("/projects/OPS/clone"), json!({"key": "OPS2", "name": "Copy"})).await;
+    assert!(st == 403 || st == 404, "{st}");
+    let (st, _) = send(&c, Method::POST, a.url("/projects/OPS/clone"), json!({"key": "OPS", "name": "Copy"})).await;
+    assert_eq!(st, 409, "the key is taken");
+
+    // the configuration only
+    let (st, body) = send(&c, Method::POST, a.url("/projects/OPS/clone"), json!({"key": "TPL", "name": "Ops template"})).await;
+    assert_eq!(st, 201, "{body}");
+    assert_eq!(body["issues"], 0);
+    let tpl = get(&c, a.url("/projects/TPL")).await;
+    assert_eq!(tpl["name"], "Ops template");
+    same_config(&ops, &tpl);
+    assert_eq!(names(&tpl["versions"]), ["Q1"]);
+    assert_eq!(names(&tpl["components"]), ["Network"]);
+    let issues: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM issues i JOIN projects p ON p.id = i.project_id WHERE p.key = 'TPL'").fetch_one(&a.state.db).await.unwrap();
+    assert_eq!(issues, 0);
+
+    // with the issues: copies, the originals untouched
+    let (st, body) = send(&c, Method::POST, a.url("/projects/OPS/clone"), json!({"key": "COPY", "name": "Ops copy", "issues": true})).await;
+    assert_eq!(st, 201, "{body}");
+    assert_eq!(body["issues"], 1);
+    same_config(&ops, &get(&c, a.url("/projects/COPY")).await);
+    let copy = get(&c, a.url("/issues/COPY-1")).await;
+    assert_eq!(copy["title"], "Router down");
+    assert_eq!(get(&c, a.url("/issues/COPY-1/comments")).await.as_array().unwrap().len(), 1);
+    assert_eq!(get(&c, a.url("/issues/OPS-1")).await["key"], "OPS-1", "the original keeps its key");
+    let people: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&a.state.db).await.unwrap();
+    assert_eq!(people, 2, "nobody new");
+}
+
+#[tokio::test]
+async fn an_empty_export_brings_its_workflow() {
+    let a = spawn().await;
+    let c = a.setup(false).await;
+    configured(&c, &a).await;
+    send(&c, Method::DELETE, a.url("/issues/OPS-1"), json!({})).await;
+    let ops = get(&c, a.url("/projects/OPS")).await;
+    let zip = c.get(a.url("/projects/OPS/export")).send().await.unwrap().bytes().await.unwrap().to_vec();
+
+    let b = spawn().await;
+    let o = b.setup(false).await;
+    let job: Value = o.post(b.url("/admin/backup-imports")).header("content-type", "application/zip").body(zip).send().await.unwrap().json().await.unwrap();
+    let id = job["id"].as_str().unwrap().to_string();
+    assert_eq!(settle(&o, &b, &id).await["status"], "checked");
+    let (st, body) =
+        send(&o, Method::POST, b.url(&format!("/admin/backup-imports/{id}/run")), json!({"projects": {"OPS": {"action": "new", "key": "OPS"}}})).await;
+    assert_eq!(st, 202, "{body}");
+    assert_eq!(settle(&o, &b, &id).await["status"], "done");
+    same_config(&ops, &get(&o, b.url("/projects/OPS")).await);
+}

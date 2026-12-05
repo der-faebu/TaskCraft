@@ -1647,6 +1647,13 @@ op("get", "/projects/{key}/export", "exportProject", "Projects", "Export a proje
    "(the project, its workflow, types, fields, sprints, releases, components and issues with their history, comments, time logs, watchers and links between them) "
    "and the files as files/<attachment id>; another TaskCraft imports it with POST /admin/backup-imports. People are matched by e-mail address there. Not the trash.",
    auth="session", res=raw("application/zip", "KEY-yyyy-mm-dd.taskcraft.zip (attachment)"))
+op("post", "/projects/{key}/clone", "cloneProject", "Projects", "Clone a project",
+   desc="Project admins. A new project with this one's configuration: description, workflow (statuses in their order, allowed moves), issue types, "
+   "custom fields with their choices, resolutions, components, releases, sprints, icon, colour and settings such as estimation and the default assignee. "
+   "With `issues` its issues come along too — with their history, comments, time logs, files, watchers, links between them, sub-tasks and tests — as new "
+   "issues of the copy (the originals keep their keys). The caller becomes the copy's admin.",
+   req=body(obj({"key": d(txt, "the new project's key"), "name": txt, "issues": d(boolean, "copy the issues too (default false)")}, req=["key", "name"])),
+   res=created(obj({"id": uuid, "key": txt, "issues": d(num, "how many issues were copied")})))
 op("get", "/issues/similar", "similarIssues", "Issues", "Issues with a similar title or description",
    desc="For the create dialog: maybe it's there already. Found in the database (no AI); at least two words of three letters or more; private issues only for those who see them.",
    query=[q("q", "the title (and words) being written", required=True), q("project", "a project key (else every project you see)"), q("exclude", "an issue key to leave out")],

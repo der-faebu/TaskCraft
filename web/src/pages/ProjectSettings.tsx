@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   SlidersHorizontal, Users, Workflow, Shapes, TextCursorInput, Kanban, Bot, Plug, Trash, Shield, GripVertical, Plus, Pencil, X, Check, ArrowRight,
   Archive, ArchiveArrowUp, TriangleExclamationPoint, Type, Hash, CircleDot, ListChecks, Calendar, User, SquareCheck, Link as LinkIcon, Puzzle, Search,
-  ExternalLink, BookOpen, Undo2, Info, Lock, LockOpen, Columns3, Funnel, ChevronDown, ChevronRight, FileStack, Timer, Upload, Mail, LifeBuoy, Download, Globe, Stamp,
+  ExternalLink, BookOpen, Undo2, Info, Lock, LockOpen, Columns3, Funnel, ChevronDown, ChevronRight, FileStack, Timer, Upload, Mail, LifeBuoy, Download, Globe, Stamp, Copy,
 } from 'lucide-react'
 import {
   api, ago, dateTime, PRIORITIES, PROJECT_ACTIONS, TYPE_FIELDS, type ProjectAction, type Category, type CustomField, type FieldOption, type IssueType, type Named, type Priority, type Project, type Role,
@@ -26,6 +26,7 @@ import { ImportSection } from '../components/ImportSettings'
 import GitSettings from './GitSettings'
 import MailInSettings from './MailInSettings'
 import PortalSettings from './PortalSettings'
+import { suggestKey } from './Projects'
 import './ProjectSettings.css'
 
 // ---- local types (server shapes) ----
@@ -606,6 +607,7 @@ function DetailsSection() {
   const [err, setErr] = useState('')
   const [confirmKey, setConfirmKey] = useState(false)
   const [archiving, setArchiving] = useState(false)
+  const [cloning, setCloning] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
   const dirty = JSON.stringify(f) !== JSON.stringify(base)
@@ -761,8 +763,17 @@ function DetailsSection() {
         />
       </Section>
 
-      <Section title={t('Export, archive or delete')}>
+      <Section title={t('Clone, export, archive or delete')}>
         <div className="ps-danger">
+          <div className="ps-danger-row">
+            <div>
+              <div className="ps-strong">{t('Clone project')}</div>
+              <div className="faint small">
+                {t('A new project with this one’s workflow, issue types, fields, components, releases, sprints and settings — with or without its issues.')}
+              </div>
+            </div>
+            <button className="btn" onClick={() => setCloning(true)}><Copy size={15} /> {t('Clone')}</button>
+          </div>
           <div className="ps-danger-row">
             <div>
               <div className="ps-strong">{t('Export project')}</div>
@@ -835,7 +846,75 @@ function DetailsSection() {
         />
       )}
       {deleting && <DeleteProjectDialog project={project} onClose={() => setDeleting(false)} />}
+      {cloning && <CloneProjectDialog project={project} onClose={() => setCloning(false)} />}
     </>
+  )
+}
+
+function CloneProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+  const [name, setName] = useState(t('Copy of {name}', { name: project.name }))
+  const [key, setKey] = useState('')
+  const [keyTouched, setKeyTouched] = useState(false)
+  const [issues, setIssues] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const finalKey = keyTouched ? key : suggestKey(name)
+  const keyValid = /^[A-Z][A-Z0-9]{1,9}$/.test(finalKey)
+  const submit = async () => {
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await api.post<{ key: string; issues: number }>(`/projects/${project.key}/clone`, { key: finalKey, name: name.trim(), issues })
+      qc.invalidateQueries({ queryKey: ['projects'] })
+      toast(issues ? t('{name} cloned with {n} issues', { name: project.name, n: r.issues }) : t('{name} cloned', { name: project.name }))
+      nav(`/projects/${r.key}`)
+    } catch (e) {
+      setErr(errText(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      title={t('Clone {name}', { name: project.name })}
+      onClose={onClose}
+      width={480}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>{t('Cancel')}</button>
+          <button className="btn btn-primary" disabled={!keyValid || !name.trim() || busy} onClick={submit}>{busy ? t('Cloning…') : t('Clone project')}</button>
+        </>
+      }
+    >
+      <div className="field">
+        <label htmlFor="ps-clone-name">{t('Name')}</label>
+        <input id="ps-clone-name" className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="ps-clone-key">{t('Key')}</label>
+        <input
+          id="ps-clone-key"
+          className="input ps-mono"
+          value={finalKey}
+          aria-invalid={!keyValid}
+          autoComplete="off"
+          onChange={(e) => {
+            setKeyTouched(true)
+            setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))
+          }}
+        />
+        <span className="field-hint">{keyValid ? t('Issue keys look like {key}-1.', { key: finalKey }) : t('2–10 letters or digits, starting with a letter')}</span>
+      </div>
+      <p className="faint small">
+        {t('Comes along: the description, the workflow with its statuses and allowed moves, issue types, custom fields with their choices, resolutions, components, releases, sprints, icon, colour and settings such as estimation. You become the new project’s admin.')}
+      </p>
+      <label className="row small">
+        <input type="checkbox" checked={issues} onChange={(e) => setIssues(e.target.checked)} /> {t('Copy the issues too — with their history, comments, time logs, files, links, sub-tasks and tests')}
+      </label>
+      {err && <p className="error-text" role="alert">{err}</p>}
+    </Modal>
   )
 }
 

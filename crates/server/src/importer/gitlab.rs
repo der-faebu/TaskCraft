@@ -154,10 +154,12 @@ pub async fn fetch(http: &Http, site: &Site, paths: &[String], progress: &Progre
     anyhow::ensure!(!paths.is_empty(), "name at least one project (group/project)");
     let host = format!("{}{}", site.web.host_str().unwrap_or("gitlab"), site.web.path().trim_end_matches('/'));
     let mut m = Model { origin: format!("gitlab:{host}"), source: "gitlab".into(), markup: Format::Markdown, ..Default::default() };
-    m.statuses.insert("opened".into(), model::Status { name: "Open".into(), category: Some("todo".into()), by_category: true, exact: false });
-    m.statuses.insert("closed".into(), model::Status { name: "Closed".into(), category: Some("done".into()), by_category: true, exact: false });
+    m.statuses
+        .insert("opened".into(), model::Status { name: "Open".into(), category: Some("todo".into()), by_category: true, exact: false, ..Default::default() });
+    m.statuses
+        .insert("closed".into(), model::Status { name: "Closed".into(), category: Some("done".into()), by_category: true, exact: false, ..Default::default() });
     for (k, name, level) in [("task", "Task", 0), ("bug", "Bug", 0), ("incident", "Incident", 0), ("test_case", "Test case", 0), ("epic", "Epic", 1)] {
-        m.types.insert(k.into(), model::IssueType { name: name.into(), level });
+        m.types.insert(k.into(), model::IssueType { name: name.into(), level, ..Default::default() });
     }
     if !http.has_auth() {
         m.notes.push(Warning::new("no-token-gitlab", "without a token only public projects can be read, and confidential issues and internal notes stay out"));
@@ -191,6 +193,7 @@ pub async fn fetch(http: &Http, site: &Site, paths: &[String], progress: &Progre
             template: None,
             parent: None,
             path: Some(full.clone()),
+            settings: None,
         });
         let issues = http.all_pages(http.url(&format!("projects/{pid}/issues?scope=all&per_page=100&order_by=created_at&sort=asc"))?, 1_000_000).await?;
         let total = issues.len() as u64;
